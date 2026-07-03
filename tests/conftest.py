@@ -33,6 +33,11 @@ def hcservices_case_status_json():
 
 
 @pytest.fixture
+def hcservices_case_history_html():
+    return (FIXTURES_DIR / "hcservices_case_history.html").read_text()
+
+
+@pytest.fixture
 def judgments_search_response():
     import json
 

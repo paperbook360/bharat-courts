@@ -30,13 +30,14 @@ from bharat_courts.districtcourts import endpoints
 from bharat_courts.districtcourts.parser import (
     CaptchaError,
     parse_ajax_response,
+    parse_case_history,
     parse_case_status_html,
     parse_cause_list_html,
     parse_court_orders_html,
     parse_option_tags,
 )
 from bharat_courts.http import RateLimitedClient
-from bharat_courts.models import CaseInfo, CaseOrder, CauseListEntry
+from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListEntry
 
 logger = logging.getLogger(__name__)
 
@@ -458,6 +459,75 @@ class DistrictCourtClient:
         )
         html = result.get("party_data", "")
         return parse_case_status_html(html)
+
+    # ------------------------------------------------------------------
+    # Case history
+    # ------------------------------------------------------------------
+
+    async def case_history(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        cino: str,
+        case_no: str = "",
+    ) -> CaseHistory:
+        """Fetch the full hearing history for a case (``casestatus/viewHistory``).
+
+        Returns the chronological hearings (business date, next date, purpose,
+        judge) plus case metadata and orders — the data ``case_status`` omits.
+
+        Session note: the history request is authorized by the ``app_token``
+        from a preceding search, not a fresh CAPTCHA. Reuse the *same* client
+        instance that ran :meth:`case_status`; ``cino`` and ``case_no`` come
+        from that search (``CaseInfo.cnr_number`` and the ``viewHistory``
+        token via :func:`extract_history_refs`). If called on a cold client,
+        a session is established first but the portal may still require a
+        preceding search to authorize the history view.
+
+        Args:
+            state_code: State code.
+            dist_code: District code.
+            court_complex_code: Court complex code.
+            est_code: Establishment code (if needed).
+            cino: The case's CNR.
+            case_no: Internal case-number token (optional).
+
+        Returns:
+            A :class:`CaseHistory`. Treat a blank ``cnr_number`` with no
+            ``events`` as "not found / not authorized".
+        """
+        if not self._app_token:
+            await self._init_session()
+            await self._setup_court(
+                state_code=state_code,
+                dist_code=dist_code,
+                court_complex_code=court_complex_code,
+                est_code=est_code,
+            )
+
+        form = endpoints.case_history_form(
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+            cino=cino,
+            case_no=case_no,
+        )
+        result = await self._post_ajax("casestatus/viewHistory", form)
+        html = (
+            result.get("data")
+            or result.get("case_history")
+            or result.get("history_data")
+            or result.get("case_data")
+            or ""
+        )
+        history = parse_case_history(html, base_url=endpoints.BASE_URL)
+        if not history.cnr_number:
+            history.cnr_number = cino
+        return history
 
     # ------------------------------------------------------------------
     # Court orders

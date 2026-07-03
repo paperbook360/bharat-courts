@@ -8,7 +8,9 @@ import pytest
 from bharat_courts.districtcourts.parser import (
     CaptchaError,
     ServerError,
+    extract_history_refs,
     parse_ajax_response,
+    parse_case_history,
     parse_case_status_html,
     parse_cause_list_html,
     parse_complex_value,
@@ -17,6 +19,10 @@ from bharat_courts.districtcourts.parser import (
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+def _read_fixture(name: str) -> str:
+    return (FIXTURES_DIR / name).read_text()
 
 
 # ------------------------------------------------------------------
@@ -243,3 +249,57 @@ def test_parse_cause_list_html():
 def test_parse_cause_list_html_empty():
     result = parse_cause_list_html("<div>No cause list</div>")
     assert result == []
+
+
+# ------------------------------------------------------------------
+# Case history
+# ------------------------------------------------------------------
+
+
+def test_extract_history_refs():
+    html = """
+    <table><tr>
+      <td>1</td>
+      <td>CS/1632/2024</td>
+      <td>Ram Kumar Mahto Vs State of Bihar</td>
+      <td><a href="#" onclick="viewHistory('216322024','BRPA010216322024','1','8','1','1080010','2')">View</a></td>
+    </tr></table>
+    """
+    refs = extract_history_refs(html)
+    assert len(refs) == 1
+    assert refs[0]["cino"] == "BRPA010216322024"
+    assert refs[0]["case_no"] == "216322024"
+    assert "1080010" in refs[0]["args"]
+
+
+def test_extract_history_refs_none():
+    html = '<table><tr><td>1</td><td><a href="/x">plain link</a></td></tr></table>'
+    assert extract_history_refs(html) == []
+
+
+def test_parse_district_case_history():
+    history = parse_case_history(_read_fixture("districtcourts_case_history.html"))
+
+    assert history.cnr_number == "BRPA010216322024"
+    assert history.case_type == "CS - CIVIL SUIT"
+    assert history.filing_number == "216322024"
+    assert history.registration_date == date(2024, 4, 5)
+    assert history.stage == "Evidence"
+    assert "Ram Kumar Mahto" in history.petitioner
+    assert "State of Bihar" in history.respondent
+    assert history.next_hearing_date == date(2024, 5, 20)
+
+    assert len(history.events) == 2
+    assert history.events[0].business_date == date(2024, 4, 15)
+    assert history.events[0].purpose == "Appearance"
+    assert history.events[1].purpose == "Evidence"
+
+    assert len(history.orders) == 1
+    assert history.orders[0].order_date == date(2024, 5, 2)
+    assert history.orders[0].pdf_url.endswith("enc_order_9.pdf")
+
+
+def test_parse_district_case_history_empty():
+    history = parse_case_history("<div>Record not found</div>")
+    assert history.cnr_number == ""
+    assert history.events == []

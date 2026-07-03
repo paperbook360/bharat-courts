@@ -6,6 +6,7 @@ import pytest
 
 from bharat_courts.hcservices.parser import (
     CaptchaError,
+    parse_case_history,
     parse_case_status,
     parse_cause_list,
     parse_orders,
@@ -179,3 +180,53 @@ def test_parse_cause_list(hcservices_cause_list_html):
 
 def test_parse_cause_list_empty():
     assert parse_cause_list("<html></html>") == []
+
+
+# ------------------------------------------------------------------
+# Case history tests (o_civil_case_history.php)
+# ------------------------------------------------------------------
+
+
+def test_parse_case_history(hcservices_case_history_html):
+    history = parse_case_history(
+        hcservices_case_history_html, base_url="https://hcservices.ecourts.gov.in/hcservices"
+    )
+
+    # Metadata from the label/value tables
+    assert history.cnr_number == "DLHC010582482024"
+    assert history.case_type == "WP(C) - WRIT PETITION (CIVIL)"
+    assert history.filing_number == "200300000032024"
+    assert history.filing_date == date(2024, 1, 5)
+    assert history.registration_number == "3/2024"
+    assert history.registration_date == date(2024, 1, 10)
+    assert history.stage == "Arguments"
+    assert "ABC INDUSTRIES LTD" in history.petitioner
+    assert "STATE POLLUTION CONTROL BOARD" in history.respondent
+    # Verbose "20th January 2024" date form is parsed too
+    assert history.first_hearing_date == date(2024, 1, 20)
+    assert history.next_hearing_date == date(2024, 3, 15)
+    assert "JUSTICE A. SHARMA" in history.judge
+
+    # The chronological hearing table — the core deliverable
+    assert len(history.events) == 2
+    first = history.events[0]
+    assert first.business_date == date(2024, 1, 20)
+    assert first.next_date == date(2024, 2, 10)
+    assert first.purpose == "Admission"
+    assert "JUSTICE A. SHARMA" in first.judge
+
+    second = history.events[1]
+    assert second.business_date == date(2024, 2, 10)
+    assert second.purpose == "Arguments"
+
+    # Orders attached to the case
+    assert len(history.orders) == 1
+    assert history.orders[0].order_date == date(2024, 2, 10)
+    assert "enc_order_1" in history.orders[0].pdf_url
+
+
+def test_parse_case_history_empty():
+    history = parse_case_history("<html><body>No record found</body></html>")
+    assert history.cnr_number == ""
+    assert history.events == []
+    assert history.orders == []

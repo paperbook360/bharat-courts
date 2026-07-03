@@ -122,6 +122,40 @@ def case_status_by_party_form(
     }
 
 
+def case_history_form(
+    *,
+    state_code: str,
+    court_code: str = "1",
+    cino: str,
+    case_no: str = "",
+) -> dict[str, str]:
+    """Build form data for the case-history page (``o_civil_case_history.php``).
+
+    Derived from the portal's ``viewHistory()`` JS: the history page is
+    opened for a specific result using its ``cino`` (CNR) plus the bench /
+    state context. ``case_no`` is the internal case-number token from the
+    ``showRecords`` record (its ``case_no`` field) — sent alongside ``cino``
+    for parity with the portal, which includes both.
+
+    Note: no CAPTCHA is required for the history page itself — the session
+    established for the preceding ``showRecords`` search authorizes it.
+
+    Args:
+        state_code: HC state code from courts registry.
+        court_code: Bench code from :meth:`list_benches` (default "1").
+        cino: The case's CNR (``cino`` field from a ``showRecords`` record).
+        case_no: Internal case-number token (``case_no`` field), optional.
+    """
+    return {
+        "court_code": court_code,
+        "state_code": state_code,
+        "court_complex_code": court_code,
+        "cino": cino,
+        "case_no": case_no,
+        "appFlag": "web",
+    }
+
+
 def court_orders_form(
     *,
     state_code: str,

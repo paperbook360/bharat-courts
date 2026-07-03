@@ -23,12 +23,13 @@ from bharat_courts.config import config as default_config
 from bharat_courts.hcservices import endpoints
 from bharat_courts.hcservices.parser import (
     CaptchaError,
+    parse_case_history,
     parse_case_status,
     parse_cause_list,
     parse_orders,
 )
 from bharat_courts.http import RateLimitedClient
-from bharat_courts.models import CaseInfo, CaseOrder, CauseListPDF, Court
+from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListPDF, Court
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +204,55 @@ class HCServicesClient:
         for r in results:
             r.court_name = court.name
         return results
+
+    async def case_history(
+        self,
+        court: Court,
+        *,
+        cino: str,
+        case_no: str = "",
+        bench_code: str = "1",
+    ) -> CaseHistory:
+        """Fetch the full hearing history for a case (``o_civil_case_history.php``).
+
+        The history page renders the chronological list of hearings
+        (business date, next date, purpose, judge) plus case metadata and
+        orders — the data ``case_status`` does not return.
+
+        Session note: the history page is authorized by the session, not a
+        fresh CAPTCHA. For best reliability, reuse the *same* client instance
+        that performed a preceding :meth:`case_status` search (cookies persist
+        across calls); ``cino`` and ``case_no`` come from that search's
+        :class:`CaseInfo` (``cnr_number`` / ``filing_number``).
+
+        Args:
+            court: Court object.
+            cino: The case's CNR (``CaseInfo.cnr_number``).
+            case_no: Internal case-number token (``CaseInfo.filing_number``).
+            bench_code: Bench code from :meth:`list_benches` (default "1").
+
+        Returns:
+            A :class:`CaseHistory`. Treat a blank ``cnr_number`` with no
+            ``events`` as "not found / not authorized".
+        """
+        await self._init_session()
+        form = endpoints.case_history_form(
+            state_code=court.state_code,
+            court_code=bench_code,
+            cino=cino,
+            case_no=case_no,
+        )
+        resp = await self._http.post(
+            endpoints.CASE_HISTORY_URL,
+            data=form,
+            headers={"Referer": endpoints.MAIN_PAGE_URL},
+        )
+        history = parse_case_history(resp.text, base_url=endpoints.BASE_URL)
+        if not history.court_name:
+            history.court_name = court.name
+        if not history.cnr_number:
+            history.cnr_number = cino
+        return history
 
     async def court_orders(
         self,

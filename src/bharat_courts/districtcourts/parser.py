@@ -18,7 +18,8 @@ from datetime import date, datetime
 
 from bs4 import BeautifulSoup, Tag
 
-from bharat_courts.models import CaseInfo, CaseOrder, CauseListEntry
+from bharat_courts.cis_history import parse_cis_case_history
+from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListEntry
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +203,41 @@ def _extract_cnr(row: Tag) -> str:
     return ""
 
 
+def extract_history_refs(html: str) -> list[dict[str, str]]:
+    """Extract the ``viewHistory(...)`` argument tuples from a results table.
+
+    The district portal opens a case's history via an onclick like::
+
+        viewHistory('<case_no_token>','<cino>','<court_code>','<state_code>', ...)
+
+    ``case_status`` only returns display fields; to fetch history we need the
+    positional arguments of that call. This returns one dict per "View" link:
+    ``{"cino": ..., "case_no": ..., "args": [all positional args]}``. The CNR
+    (``cino``) is identified as the 16-char ``AAAA############`` token wherever
+    it appears in the argument list; ``case_no`` is taken as the first argument
+    (the internal token) when present.
+
+    The exact positional order beyond ``cino`` varies by portal build, so the
+    full ``args`` list is preserved for the client to map as needed.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    refs: list[dict[str, str]] = []
+    for link in soup.find_all("a"):
+        onclick = link.get("onclick", "")
+        if "viewhistory" not in onclick.lower():
+            continue
+        args = re.findall(r"'([^']*)'", onclick)
+        if not args:
+            continue
+        cino = ""
+        for arg in args:
+            if re.fullmatch(r"[A-Z]{4}\d{12,}", arg):
+                cino = arg
+                break
+        refs.append({"cino": cino, "case_no": args[0], "args": args})
+    return refs
+
+
 def parse_case_status_html(html: str) -> list[CaseInfo]:
     """Parse case status results from an HTML table.
 
@@ -318,6 +354,16 @@ def parse_court_orders_html(html: str, base_url: str = "") -> list[CaseOrder]:
         )
 
     return results
+
+
+def parse_case_history(html: str, base_url: str = "") -> CaseHistory:
+    """Parse a district-court case-history fragment (``viewHistory`` response).
+
+    Delegates to the shared CIS parser — the district history page uses the
+    same CIS markup as the HC ``o_civil_case_history.php`` page. District order
+    links are usually absolute, so no order path prefix is applied.
+    """
+    return parse_cis_case_history(html, base_url=base_url, order_path="")
 
 
 # ---------------------------------------------------------------------------

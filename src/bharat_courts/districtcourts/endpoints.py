@@ -186,6 +186,51 @@ def case_status_by_party_form(
 
 
 # ---------------------------------------------------------------------------
+# Case history form
+# ---------------------------------------------------------------------------
+
+
+def case_history_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    cino: str,
+    case_no: str = "",
+) -> dict[str, str]:
+    """Form data for the case-history request (``casestatus/viewHistory``).
+
+    Derived from the portal's ``viewHistory()`` JS, which posts the case's
+    ``cino`` (CNR) plus the court context to open its history page. ``case_no``
+    is the internal case-number token from the search result (the first
+    ``viewHistory(...)`` argument); it is sent alongside ``cino`` for parity.
+
+    No CAPTCHA is required — the ``app_token`` from the preceding search
+    authorizes the request. ``ajax_req``/``app_token`` are added by
+    :meth:`DistrictCourtClient._post_ajax`.
+
+    Args:
+        state_code: State code.
+        dist_code: District code.
+        court_complex_code: Court complex code.
+        est_code: Establishment code (if needed).
+        cino: The case's CNR.
+        case_no: Internal case-number token (optional).
+    """
+    return {
+        "cino": cino,
+        "case_no": case_no,
+        "state_code": state_code,
+        "dist_code": dist_code,
+        "court_complex_code": court_complex_code,
+        "est_code": est_code,
+        "search_flag": "CScaseNumber",
+        "search_by": "CScaseNumber",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Court orders forms
 # ---------------------------------------------------------------------------
 

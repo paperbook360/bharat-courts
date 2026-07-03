@@ -15,12 +15,15 @@ from bharat_courts.courts import (
     list_high_courts,
 )
 from bharat_courts.districtcourts.client import DistrictCourtClient
+from bharat_courts.districtcourts.parser import extract_history_refs
 from bharat_courts.facade import Judgments
 from bharat_courts.hcservices.client import HCServicesClient
 from bharat_courts.hcservices.parser import CaptchaError
 from bharat_courts.http import RateLimitedClient
 from bharat_courts.judgments.client import JudgmentSearchClient
 from bharat_courts.models import (
+    CaseHistory,
+    CaseHistoryEvent,
     CaseInfo,
     CaseOrder,
     CauseListEntry,
@@ -41,6 +44,8 @@ __all__ = [
     "CaptchaError",
     "CaptchaSolver",
     "DistrictCourtClient",
+    "CaseHistory",
+    "CaseHistoryEvent",
     "CaseInfo",
     "CaseOrder",
     "CauseListEntry",
@@ -49,6 +54,7 @@ __all__ = [
     "Court",
     "CourtType",
     "default_solver",
+    "extract_history_refs",
     "get_court",
     "get_court_by_name",
     "get_court_by_state_code",

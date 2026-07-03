@@ -123,6 +123,55 @@ class CaseOrder(_Serializable):
 
 
 @dataclass
+class CaseHistoryEvent(_Serializable):
+    """A single hearing in a case's history (the "Case History" table row).
+
+    Both eCourts portals render one row per listing with the same four
+    load-bearing columns: the judge, the date the matter came up
+    (``business_date``), the purpose it was listed for, and the date it was
+    adjourned to (``next_date``). ``business_date`` is the natural key for a
+    hearing and is what downstream de-duplication keys on.
+    """
+
+    business_date: date | None = None  # "Business on Date" — when it was heard
+    next_date: date | None = None  # "Hearing Date" — the date it was adjourned to
+    purpose: str = ""  # "Purpose of hearing" (e.g. "Arguments", "Orders")
+    judge: str = ""
+    stage: str = ""  # case stage at that hearing, when the portal prints it
+
+
+@dataclass
+class CaseHistory(_Serializable):
+    """The full history record for a single case, keyed by CNR.
+
+    Populated from the district ``viewHistory`` response or the HC
+    ``o_civil_case_history.php`` page. Combines the case-level metadata with
+    the chronological list of hearings and the orders attached to the case.
+    """
+
+    cnr_number: str = ""
+    case_number: str = ""  # display case number (e.g. "W.P.(C)/3/2024")
+    case_type: str = ""
+    filing_number: str = ""
+    filing_date: date | None = None
+    registration_number: str = ""
+    registration_date: date | None = None
+    petitioner: str = ""
+    respondent: str = ""
+    status: str = ""  # "Pending" | "Disposed"
+    disposal_nature: str = ""
+    court_name: str = ""
+    court_number: str = ""
+    judge: str = ""  # coram / bench for the case as a whole
+    first_hearing_date: date | None = None
+    next_hearing_date: date | None = None
+    decision_date: date | None = None
+    stage: str = ""  # current stage of the case
+    events: list[CaseHistoryEvent] = field(default_factory=list)
+    orders: list[CaseOrder] = field(default_factory=list)
+
+
+@dataclass
 class JudgmentResult(_Serializable):
     """A judgment from the judgment search portal."""
 

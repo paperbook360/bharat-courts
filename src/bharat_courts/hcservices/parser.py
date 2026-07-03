@@ -20,7 +20,8 @@ from datetime import date, datetime
 
 from bs4 import BeautifulSoup, Tag
 
-from bharat_courts.models import CaseInfo, CaseOrder, CauseListPDF
+from bharat_courts.cis_history import parse_cis_case_history
+from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListPDF
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,29 @@ def _clean_text(text: str | None) -> str:
     if not text:
         return ""
     return re.sub(r"\s+", " ", text.strip())
+
+
+# ---------------------------------------------------------------------------
+# Case history — o_civil_case_history.php
+# ---------------------------------------------------------------------------
+
+
+def parse_case_history(raw: str, base_url: str = "") -> CaseHistory:
+    """Parse the HC Services case-history page (``o_civil_case_history.php``).
+
+    Thin wrapper over :func:`bharat_courts.cis_history.parse_cis_case_history`
+    (the HC and District history pages share CIS markup). Order links on the
+    HC portal live under ``cases_qry/``.
+
+    Args:
+        raw: Raw HTML from ``o_civil_case_history.php``.
+        base_url: Base URL for resolving relative order/PDF links.
+
+    Returns:
+        A :class:`CaseHistory` — treat a blank ``cnr_number`` with no
+        ``events`` as "not found".
+    """
+    return parse_cis_case_history(raw, base_url=base_url, order_path="cases_qry")
 
 
 # ---------------------------------------------------------------------------
