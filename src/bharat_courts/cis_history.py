@@ -132,6 +132,39 @@ def _first_label(labels: dict[str, str], *keys: str) -> str:
     return ""
 
 
+def _party_from_element(soup: BeautifulSoup, class_name: str) -> str:
+    """Extract a party name from a Petitioner/Respondent_Advocate element.
+
+    The HC page renders these as ``<span class="Petitioner_Advocate_table">1)
+    NAME<br>Advocate- …</span>`` (District builds use a table with the same
+    class). Keep the numbered party lines, drop the advocate lines and any
+    repeated section label, and strip the ``N)`` prefix.
+    """
+    el = soup.find(class_=class_name)
+    if not el:
+        return ""
+    names: list[str] = []
+    for line in el.get_text("\n", strip=True).split("\n"):
+        line = line.strip()
+        low = line.lower()
+        if not line or low.startswith("advocate"):
+            continue
+        if low.startswith("petitioner") or low.startswith("respondent"):
+            continue
+        names.append(re.sub(r"^\d+\)\s*", "", line))
+    return "; ".join(names)
+
+
+def _derive_case_type(number: str) -> str:
+    """Derive a case type from a number like 'O.M.P. /4/2024' -> 'O.M.P.'.
+
+    Only used when the page has no explicit 'Case Type' label. Returns '' if the
+    leading segment is purely numeric (i.e. the number carries no type prefix).
+    """
+    head = (number or "").split("/")[0].strip()
+    return head if re.search(r"[A-Za-z]", head) else ""
+
+
 def _resolve_link(row: Tag, base_url: str) -> str:
     link = row.find("a")
     if not link or not link.get("href"):
@@ -184,28 +217,44 @@ def _parse_orders(table: Tag, base_url: str) -> list[CaseOrder]:
 
 
 def _parse_business_history(table: Tag) -> list[CaseHistoryEvent]:
-    """Parse a District-style 'Business on Date | Hearing Date | Purpose' table."""
-    events: list[CaseHistoryEvent] = []
+    """Parse a 'Judge | Business Date | Hearing Date | Purpose' history table.
+
+    Handles both variants seen live: some builds print a header row, others
+    (District) start straight into data rows with no header. Columns are mapped
+    by header name when a header is present, else by fixed position.
+    """
     rows = table.find_all("tr")
-    header = [h.lower() for h in _row_texts(rows[0])] if rows else []
+    if not rows:
+        return []
+
+    first = _row_texts(rows[0])
+    first_low = " ".join(first).lower()
+    has_header = rows[0].find("th") is not None or (
+        "business on date" in first_low
+        or ("hearing date" in first_low and "purpose" in first_low)
+    )
+    header = [h.lower() for h in first] if has_header else []
     judge_i = _header_index(header, "judge", "coram")
     bus_i = _header_index(header, "business on date")
     hear_i = _header_index(header, "hearing date")
     purp_i = _header_index(header, "purpose")
-    for row in rows[1:]:
+    data_rows = rows[1:] if has_header else rows
+
+    def cell(texts: list[str], idx: int | None, default: int) -> str:
+        pos = idx if idx is not None else default
+        return texts[pos] if 0 <= pos < len(texts) else ""
+
+    events: list[CaseHistoryEvent] = []
+    for row in data_rows:
         if row.find("th"):
             continue
         texts = _row_texts(row)
         if len(texts) < 3:
             continue
-
-        def cell(idx, default):
-            return texts[idx] if idx is not None and idx < len(texts) else texts[default]
-
-        business = _parse_date(cell(bus_i, 1))
-        nxt = _parse_date(cell(hear_i, 2))
-        purpose = cell(purp_i, 3) if (purp_i is not None or len(texts) > 3) else ""
-        judge = cell(judge_i, 0) if judge_i is not None else texts[0]
+        business = _parse_date(cell(texts, bus_i, 1))
+        nxt = _parse_date(cell(texts, hear_i, 2))
+        purpose = cell(texts, purp_i, 3)
+        judge = cell(texts, judge_i, 0)
         if not (business or nxt or purpose):
             continue
         events.append(
@@ -253,8 +302,19 @@ def parse_cis_case_history(raw: str, base_url: str = "", order_path: str = "") -
     history.decision_date = _parse_date(
         _first_label(labels, "decision date", "date of decision")
     )
-    history.petitioner = _first_label(labels, "petitioner and advocate", "petitioner")
-    history.respondent = _first_label(labels, "respondent and advocate", "respondent")
+    history.petitioner = (
+        _party_from_element(soup, "Petitioner_Advocate_table")
+        or _first_label(labels, "petitioner and advocate", "petitioner")
+    )
+    history.respondent = (
+        _party_from_element(soup, "Respondent_Advocate_table")
+        or _first_label(labels, "respondent and advocate", "respondent")
+    )
+    # No explicit "Case Type" label on HC pages — the type prefixes the number.
+    if not history.case_type:
+        history.case_type = _derive_case_type(
+            history.registration_number or history.filing_number
+        )
 
     if order_tables:
         history.orders = _parse_orders(order_tables[0], base_url)

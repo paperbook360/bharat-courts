@@ -202,6 +202,11 @@ def test_parse_case_history(hcservices_case_history_html):
     assert history.registration_number == "O.M.P. /4/2024"
     assert history.registration_date == date(2024, 3, 5)
     assert history.stage == "FRESH MATTERS and IAS"
+    # case_type has no explicit label — derived from the number prefix.
+    assert history.case_type == "O.M.P."
+    # Parties come from the Petitioner/Respondent_Advocate spans (not a table).
+    assert history.petitioner == "ABHISHEK SINGHAL"
+    assert history.respondent == "DELHI DEVELOPMENT AUTHORITY"
     # Verbose "11th August 2026" date form is parsed too.
     assert history.first_hearing_date == date(2024, 3, 6)
     assert history.next_hearing_date == date(2026, 8, 11)

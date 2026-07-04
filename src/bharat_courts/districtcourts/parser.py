@@ -206,35 +206,44 @@ def _extract_cnr(row: Tag) -> str:
 def extract_history_refs(html: str) -> list[dict[str, str]]:
     """Extract the ``viewHistory(...)`` argument tuples from a results table.
 
-    The district portal opens a case's history via an onclick like::
+    ``case_status`` only returns display fields; to open a case's history we
+    need the arguments of its ``viewHistory`` onclick. The portal's JS defines::
 
-        viewHistory('<case_no_token>','<cino>','<court_code>','<state_code>', ...)
+        viewHistory(case_no, cino, sel_court_code, hideparty,
+                    caseStatusSearchType, state_code, dist_code,
+                    complex_code, search_by)
 
-    ``case_status`` only returns display fields; to fetch history we need the
-    positional arguments of that call. This returns one dict per "View" link:
-    ``{"cino": ..., "case_no": ..., "args": [all positional args]}``. The CNR
-    (``cino``) is identified as the 16-char ``AAAA############`` token wherever
-    it appears in the argument list; ``case_no`` is taken as the first argument
-    (the internal token) when present.
-
-    The exact positional order beyond ``cino`` varies by portal build, so the
-    full ``args`` list is preserved for the client to map as needed.
+    Arguments are a mix of quoted strings and unquoted numbers (``case_no`` is
+    unquoted), so we split the whole argument list — not just the quoted parts.
+    Returns one dict per "View" link with those fields mapped by position, plus
+    the raw ``args`` list. ``case_no`` is required by :meth:`case_history`.
     """
     soup = BeautifulSoup(html, "lxml")
     refs: list[dict[str, str]] = []
     for link in soup.find_all("a"):
         onclick = link.get("onclick", "")
-        if "viewhistory" not in onclick.lower():
+        match = re.search(r"viewHistory\((.*?)\)", onclick, re.IGNORECASE)
+        if not match:
             continue
-        args = re.findall(r"'([^']*)'", onclick)
-        if not args:
-            continue
-        cino = ""
-        for arg in args:
-            if re.fullmatch(r"[A-Z]{4}\d{12,}", arg):
-                cino = arg
-                break
-        refs.append({"cino": cino, "case_no": args[0], "args": args})
+        args = [a.strip().strip("'\"") for a in match.group(1).split(",")]
+
+        def arg(i: int) -> str:
+            return args[i] if i < len(args) else ""
+
+        refs.append(
+            {
+                "case_no": arg(0),
+                "cino": arg(1),
+                "court_code": arg(2),
+                "hideparty": arg(3),
+                "search_flag": arg(4),
+                "state_code": arg(5),
+                "dist_code": arg(6),
+                "complex_code": arg(7),
+                "search_by": arg(8),
+                "args": args,
+            }
+        )
     return refs
 
 

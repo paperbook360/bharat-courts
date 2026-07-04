@@ -472,28 +472,34 @@ class DistrictCourtClient:
         court_complex_code: str,
         est_code: str = "",
         cino: str,
-        case_no: str = "",
+        case_no: str,
+        court_code: str = "",
+        search_flag: str = "CScaseNumber",
+        search_by: str = "",
     ) -> CaseHistory:
-        """Fetch the full hearing history for a case (``casestatus/viewHistory``).
+        """Fetch the full hearing history for a case (``home/viewHistory``).
 
         Returns the chronological hearings (business date, next date, purpose,
         judge) plus case metadata and orders — the data ``case_status`` omits.
 
-        Session note: the history request is authorized by the ``app_token``
-        from a preceding search, not a fresh CAPTCHA. Reuse the *same* client
-        instance that ran :meth:`case_status`; ``cino`` and ``case_no`` come
-        from that search (``CaseInfo.cnr_number`` and the ``viewHistory``
-        token via :func:`extract_history_refs`). If called on a cold client,
-        a session is established first but the portal may still require a
-        preceding search to authorize the history view.
+        ``case_no`` is **required** — it is the internal token (the first
+        ``viewHistory(...)`` argument), not the display case number, and the CNR
+        alone will not open the history page. Obtain ``case_no``, ``court_code``
+        (``sel_court_code``), ``search_flag`` and ``search_by`` from a search
+        result row via :func:`extract_history_refs`.
+
+        Session note: the request is authorized by the ``app_token`` from a
+        preceding search. Reuse the *same* client instance that ran
+        :meth:`case_status` / :meth:`case_status_by_party`.
 
         Args:
-            state_code: State code.
-            dist_code: District code.
-            court_complex_code: Court complex code.
-            est_code: Establishment code (if needed).
-            cino: The case's CNR.
-            case_no: Internal case-number token (optional).
+            state_code / dist_code / court_complex_code: court context.
+            est_code: establishment code (used as ``court_code`` if the latter
+                is not given).
+            cino: the case's CNR.
+            case_no: internal case-number token (**required**).
+            court_code: ``sel_court_code`` from the ``viewHistory`` call.
+            search_flag / search_by: the search-context flags from the row.
 
         Returns:
             A :class:`CaseHistory`. Treat a blank ``cnr_number`` with no
@@ -512,13 +518,16 @@ class DistrictCourtClient:
             state_code=state_code,
             dist_code=dist_code,
             court_complex_code=court_complex_code,
-            est_code=est_code,
+            court_code=court_code or est_code,
             cino=cino,
             case_no=case_no,
+            search_flag=search_flag,
+            search_by=search_by,
         )
-        result = await self._post_ajax("casestatus/viewHistory", form)
+        result = await self._post_ajax(endpoints.CASE_HISTORY_ACTION, form)
         html = (
-            result.get("data")
+            result.get("data_list")
+            or result.get("data")
             or result.get("case_history")
             or result.get("history_data")
             or result.get("case_data")

@@ -190,43 +190,52 @@ def case_status_by_party_form(
 # ---------------------------------------------------------------------------
 
 
+CASE_HISTORY_ACTION = "home/viewHistory"
+
+
 def case_history_form(
     *,
     state_code: str,
     dist_code: str,
     court_complex_code: str,
-    est_code: str = "",
+    court_code: str = "",
     cino: str,
     case_no: str = "",
+    hideparty: str = "",
+    search_flag: str = "CScaseNumber",
+    search_by: str = "",
 ) -> dict[str, str]:
-    """Form data for the case-history request (``casestatus/viewHistory``).
+    """Form data for the case-history request (``home/viewHistory``).
 
-    Derived from the portal's ``viewHistory()`` JS, which posts the case's
-    ``cino`` (CNR) plus the court context to open its history page. ``case_no``
-    is the internal case-number token from the search result (the first
-    ``viewHistory(...)`` argument); it is sent alongside ``cino`` for parity.
+    Field names and the endpoint are taken verbatim from the portal's
+    ``viewHistory()`` JS (``ecourtindia_v6/js/components.js``)::
 
-    No CAPTCHA is required — the ``app_token`` from the preceding search
-    authorizes the request. ``ajax_req``/``app_token`` are added by
+        viewHistory(case_no, cino, sel_court_code, hideparty,
+                    caseStatusSearchType, state_code, dist_code,
+                    complex_code, search_by)
+        url = "home/viewHistory"
+        court_code=sel_court_code & state_code & dist_code &
+        court_complex_code & case_no & cino & hideparty &
+        search_flag=caseStatusSearchType & search_by
+
+    ``case_no`` (the internal token, the first ``viewHistory`` argument) is
+    **required** — the CNR alone is not enough. Use
+    :func:`bharat_courts.districtcourts.parser.extract_history_refs` to pull
+    all nine arguments off a search-result row.
+
+    ``ajax_req``/``app_token`` are added by
     :meth:`DistrictCourtClient._post_ajax`.
-
-    Args:
-        state_code: State code.
-        dist_code: District code.
-        court_complex_code: Court complex code.
-        est_code: Establishment code (if needed).
-        cino: The case's CNR.
-        case_no: Internal case-number token (optional).
     """
     return {
-        "cino": cino,
-        "case_no": case_no,
+        "court_code": court_code,
         "state_code": state_code,
         "dist_code": dist_code,
         "court_complex_code": court_complex_code,
-        "est_code": est_code,
-        "search_flag": "CScaseNumber",
-        "search_by": "CScaseNumber",
+        "case_no": case_no,
+        "cino": cino,
+        "hideparty": hideparty,
+        "search_flag": search_flag,
+        "search_by": search_by,
     }
 
 

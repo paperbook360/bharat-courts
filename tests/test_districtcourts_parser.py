@@ -25,6 +25,24 @@ def _read_fixture(name: str) -> str:
     return (FIXTURES_DIR / name).read_text()
 
 
+def test_extract_history_refs_maps_positional_args():
+    # Real onclick: mix of unquoted (case_no, codes) and quoted (cino, flags).
+    html = (
+        '<a onclick="viewHistory(200200000222022,&#39;JHBK010052322022&#39;,2,'
+        "&#39;&#39;,&#39;CScaseNumber&#39;,7,1,1070001,&#39;CSpartyName&#39;)\">View</a>"
+    )
+    refs = extract_history_refs(html)
+    assert len(refs) == 1
+    r = refs[0]
+    assert r["case_no"] == "200200000222022"  # unquoted first arg
+    assert r["cino"] == "JHBK010052322022"
+    assert r["court_code"] == "2"
+    assert r["search_flag"] == "CScaseNumber"
+    assert r["state_code"] == "7"
+    assert r["complex_code"] == "1070001"
+    assert r["search_by"] == "CSpartyName"
+
+
 # ------------------------------------------------------------------
 # AJAX response envelope
 # ------------------------------------------------------------------
@@ -303,3 +321,24 @@ def test_parse_district_case_history_empty():
     history = parse_case_history("<div>Record not found</div>")
     assert history.cnr_number == ""
     assert history.events == []
+
+
+def test_parse_district_case_history_live_fixture():
+    # Real captured home/viewHistory response (Jharkhand, Bokaro complex). The
+    # district history_table has NO header row — rows are Judge | Business Date
+    # | Hearing Date | Purpose straight away.
+    history = parse_case_history(_read_fixture("districtcourts_case_history_live.html"))
+
+    assert history.cnr_number == "JHBK010052322022"
+    assert history.case_type == "CIVIL MISC. APPEAL"
+    assert history.registration_number == "22/2022"
+    assert history.filing_date == date(2022, 12, 14)
+
+    # 19 real hearings; the first data row must NOT be dropped as a header.
+    assert len(history.events) == 19
+    assert history.events[0].business_date == date(2023, 6, 28)
+    assert history.events[0].purpose == "Disposed"
+    assert "Principal District" in history.events[0].judge
+    assert history.events[1].business_date == date(2023, 6, 22)
+    assert history.events[1].next_date == date(2023, 6, 28)
+    assert history.events[1].purpose == "JUDGEMENT"
