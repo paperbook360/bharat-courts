@@ -1,93 +1,287 @@
-<div class="case_details_body">
-  <table class="case_details_table">
-    <tr>
-      <td>Case Type</td>
-      <td colspan="3">WP(C) - WRIT PETITION (CIVIL)</td>
-    </tr>
-    <tr>
-      <td>Filing Number</td>
-      <td>200300000032024</td>
-      <td>Filing Date</td>
-      <td>05-01-2024</td>
-    </tr>
-    <tr>
-      <td>Registration Number</td>
-      <td>3/2024</td>
-      <td>Registration Date</td>
-      <td>10-01-2024</td>
-    </tr>
-    <tr>
-      <td>CNR Number</td>
-      <td colspan="3">DLHC010582482024 (Note the CNR number for future reference)</td>
-    </tr>
-  </table>
+﻿
 
-  <h2>Case Status</h2>
-  <table class="case_status_table">
-    <tr>
-      <td>First Hearing Date</td>
-      <td>20th January 2024</td>
-    </tr>
-    <tr>
-      <td>Next Hearing Date</td>
-      <td>15-03-2024</td>
-    </tr>
-    <tr>
-      <td>Stage of Case</td>
-      <td>Arguments</td>
-    </tr>
-    <tr>
-      <td>Court Number and Judge</td>
-      <td>Court No. 12 - HON'BLE MR. JUSTICE A. SHARMA</td>
-    </tr>
-  </table>
 
-  <table class="Petitioner_Advocate_table">
-    <tr>
-      <td>Petitioner and Advocate</td>
-      <td>ABC INDUSTRIES LTD (Adv. R. Mehta)</td>
-    </tr>
-  </table>
-  <table class="Respondent_Advocate_table">
-    <tr>
-      <td>Respondent and Advocate</td>
-      <td>STATE POLLUTION CONTROL BOARD &amp; ORS.</td>
-    </tr>
-  </table>
 
-  <h2>History of Case Hearing</h2>
-  <table class="history_table">
-    <tr>
-      <th>Judge</th>
-      <th>Business on Date</th>
-      <th>Hearing Date</th>
-      <th>Purpose of hearing</th>
-    </tr>
-    <tr>
-      <td>HON'BLE MR. JUSTICE A. SHARMA</td>
-      <td>20-01-2024</td>
-      <td>10-02-2024</td>
-      <td>Admission</td>
-    </tr>
-    <tr>
-      <td>HON'BLE MR. JUSTICE A. SHARMA</td>
-      <td>10-02-2024</td>
-      <td>15-03-2024</td>
-      <td>Arguments</td>
-    </tr>
-  </table>
 
-  <h2>Orders</h2>
-  <table class="order_table">
-    <tr>
-      <th>Order Number</th>
-      <th>Order Date</th>
-      <th>Order Details</th>
-    </tr>
-    <tr>
-      <td>1</td>
-      <td>10-02-2024</td>
-      <td><a href="o_order.php?filename=enc_order_1">View Order</a></td>
-    </tr>
-  </table>
+
+
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<title>Case History</title>
+<style type="text/css">
+form.historyform
+{	font-size:1em;
+}
+tbody
+{	font-size:1em;
+}
+#nextDate {   
+  animation-duration:4000ms;
+  animation-name: blink;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+@keyframes blink {
+  from {
+	opacity: 1;
+  }
+
+  to {
+	opacity: 0;
+  }
+}
+.h3class{
+font-size:1em;
+padding-top:-10px;
+font-weight:normal;
+margin-bottom:5px;
+}
+.h2class{
+font-size:1.1em;
+font-weight:normal;
+padding-top:-10px;
+margin-bottom:5px;
+}
+.h1classH{
+font-size:1.2em;
+font-weight:bold;
+margin-top:7px;
+}
+.controlstyle
+{ display:none;}
+.table_o{
+border: 1px solid #555;
+text-align:center;
+}
+.cell_o{
+    border-bottom: 1px solid #555;
+	border-right: 1px solid #555;
+    text-align: left;
+	display: table-cell;
+}
+.cell_o:last-child{
+	border-right: 0px solid #555;
+}
+.table_r{
+border: 1px solid red;
+background-color:#FBF6D9;
+color:red;
+}
+.table_r > tbody > tr > td {border-top:1px solid red;padding:5px;}
+.row_o{
+display:table-row;
+}
+label {
+    font-weight: normal;
+}
+form.historyform > .table > tbody > tr > td, form.historyform > .table > tbody > tr > th, form.historyform > .table > tfoot > tr > td, form.historyform > .table > tfoot > tr > th, form.historyform > .table > thead > tr > td, form.historyform > .table > thead > tr > th {
+
+    border: 1px solid #555;
+}
+form.historyform > .table > caption + thead > tr:first-child > td, form.historyform > .table > caption + thead > tr:first-child > th, form.historyform > .table > colgroup + thead > tr:first-child > td, form.historyform > .table > colgroup + thead > tr:first-child > th, form.historyform > .table > thead:first-child > tr:first-child > td, form.historyform > .table > thead:first-child > tr:first-child > th {
+    border-top: 1px solid #555;
+}
+
+table.IAheading{
+    background: #eae0fb;
+}
+table.IAheading > tbody > tr > td,table.IAheading > tbody > tr > th {border-top:1px solid #555;padding:5px;}
+
+table.IAheading > tbody > tr:nth-child(odd) {
+  background: #dfd1f9;
+}
+.click
+{
+}
+.w3_whatsapp_btn {
+    background-image: url('icon.png');
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    display: inline-block !important;
+    position: relative;
+    font-family: Arial,sans-serif;
+    letter-spacing: .4px;
+   cursor: pointer;
+    font-weight: 400;
+    text-transform: none;
+    color: #fff;
+    border-radius: 2px;
+    background-color: #5cbe4a;
+    background-repeat: no-repeat;
+    line-height: 1.2;
+    text-decoration: none;
+    text-align: left;
+}
+.w3_whatsapp_btn_small {
+
+    font-size: 12px;
+    background-size: 16px;
+    background-position: 5px 2px;
+    padding: 3px 6px 3px 25px;
+}
+.w3_whatsapp_btn_medium {
+    font-size: 16px;
+    background-size: 20px;
+    background-position: 4px 2px;
+	padding: 4px 6px 4px 30px;
+}
+.w3_whatsapp_btn_large {
+    font-size: 16px;
+    background-size: 20px;
+    background-position: 5px 5px;
+    padding: 8px 6px 8px 30px;
+    color: #fff;
+}
+a.whatsapp { color: #fff;}
+@media only screen and (min-device-width : 320px) and (max-device-width : 480px)
+{
+.cell_o{
+    width: 50%;
+    display: inline-block;
+    border-bottom: 1px solid #555;
+	border-left: 1px solid #555;
+	border-right: 1px solid #555;
+    text-align: left;
+}
+.cell_o:last-child{
+	border-right: 0px solid #555;
+}
+.cell_o:nth-child(even){
+	border-right: 0px solid #555;
+}
+.cell_r{
+    width: 50%;
+    display: inline-block;
+    border-bottom: 1px solid red;
+	border-right: 1px solid red;
+    text-align: left;
+	display: table-cell;
+}
+.cell_r:last-child{
+	border-right: 0px solid red;
+}
+.cell_r:nth-child(even){
+	border-right: 0px solid red;
+}
+
+form.historyform > .table>tbody>tr>td, form.historyform > .table>tbody>tr>th, form.historyform > .table>tfoot>tr>td, form.historyform > .table>tfoot>tr>th, form.historyform > .table>thead>tr>td, form.historyform > .table>thead>tr>th {
+    padding: 0px;
+}
+}
+.blinking{
+	animation:blinkingText 2.3s infinite;
+  font-size: initial;
+}
+@keyframes blinkingText{
+	0%{		color: red;	}
+	49%{	color: red;font-weight: 600;	}
+	50%{	color: red;font-weight: 700;	}
+	99%{	color:red;font-weight: 600;	}
+	100%{	color: red;	}
+}
+</style>
+<script type="text/javascript" language="javascript">
+//<![CDATA[
+function fcousHeading()
+{
+document.getElementById("chHeading").focus();
+}
+function newcss()
+{
+	var sess_color_value="W";	
+	if(sess_color_value=='B' )
+	{
+		applycssblack1();
+	}
+	else if(sess_color_value=='W' )
+	{
+		applycsswhite1();
+	}
+	else if (parent.document.getElementById("txt_css").value=='black')
+	{
+	parent.applycssblack();
+	}
+	else if (parent.document.getElementById("txt_css").value=='white')
+	{
+	parent.applycsswhite();
+	}
+}
+function openpopup(popurl)
+{
+	var winpops=window.open(popurl,"","width=400,height=400,scrollbars,menubar,resizable")
+}
+//]]>
+</script>
+<script type="text/javascript" language="javascript">
+ //<![CDATA[
+var mytextsizer=new fluidtextresizer({
+	controlsdiv: "sizecontroldiv", //id of special div containing your resize controls. Enter "" if not defined
+	targets: ["body"], //target elements to resize text within: ["selector1", "selector2", etc]
+	levels: 1, //number of levels users can magnify (or shrink) text
+	persist: "session", //enter "session" or "none"
+	animate: 200 //animation duration of text resize. Enter 0 to disable
+})
+ //]]>
+function selectFun3(element) 
+{
+
+}
+</script>
+ <script language="JavaScript" src="../includes/javascript/xmlhttp.js" type="text/javascript"></script>
+</head>
+<body onload="funchkErr();" >
+<div id="sizecontroldiv" class="controlstyle">
+<a href="#smaller" ></a><a href="#fontsize0"></a><a href="#bigger"></a>
 </div>
+<div  align="center" style='margin-top:-5px;'>
+<div   id='caseBusinessDiv4'>
+<span id='errSpan' style='font-color:red;'></span>
+<span style='margin-top:-20px;'>
+</span>
+<br />
+
+<h1 class='h1class'><span style="font-weight:bold;"></span></h1>
+	
+<div><span class="heading" style=' text-align:center;'><label><h2 class='h2class' style='font-weight:bold;'>Case Details</h2></label></span><table width='100%' align='center' border='1' class='table case_details_table' style='font-size:1em'><tr style='background: #bee6fb;color: #28468e;'><td style='background: #9edbf9;'><label style='font-weight:bold;'>Filing Number</label></td><td style='font-weight:bold;'>O.M.P. /102456/2024</td><td style='background: #9edbf9;'><label style='font-weight:bold;'>Filing Date</label></td><td style='font-weight:bold;'> 01-03-2024</td></tr><tr style='background: #bee6fb;color: #28468e;'><td style='background: #9edbf9;'><label style='font-weight:bold;'><label style='font-weight:bold;'>Registration Number</label></td><td ><label style='font-weight:bold;'>O.M.P. /4/2024</label></td><td style='background: #9edbf9;'><label style='font-weight:bold;'><label style='font-weight:bold;'>Registration Date</label></td><td ><label style='font-weight:bold;'>05-03-2024</label></td></tr><br /><tr style='background: #bee6fb;color: #28468e;'><td style='background: #9edbf9;'><label><strong>CNR Number</strong></label></td><td colspan='3'><strong style='font-size:1.2em;color:#df3527'>DLHC01-011391-2024</strong></td></tr></table></div><br /><h2 class='h2class' style=' clear:both;color:red;font-weight:bold;display: block;'>Case Status</h2><table border='1' class='table_r table text-left' style='font-size:1.1em;'><tr>
+	<td><label><strong>First Hearing Date </strong></td><td><strong>06th March 2024</strong></label></span></td></tr><tr><td><label><strong>Next Hearing Date</strong></td><td><strong>11th August 2026</strong></label></td></tr><tr><td><label><strong>Stage of Case</strong></td><td><strong>FRESH MATTERS and IAS</strong></label></td></tr><tr><td><label><strong>Coram</strong></td><td><strong> HON'BLE MR. JUSTICE HARISH VAIDYANATHAN SHANKAR</strong></label></td></tr><tr><td><label><strong>Judicial Branch</strong></td><td><strong>Original side</strong></label></td></tr><tr><td><label><strong>Not Before Me</strong></td><td> <strong>NO COURT NO COURT AT PRESENT</strong></label></td></tr></table></div><div  style='margin-top:10px;'><h2 class='h2class_new' style='font-weight:bold; font-size:1.1em'>Petitioner and Advocate</h2><span class='Petitioner_Advocate_table' style='float:left;border:1px solid #000; width:100%;text-align:left; margin-bottom:10px; padding-left:5px;'>1) ABHISHEK SINGHAL<br />&nbsp;&nbsp;&nbsp;&nbsp;Advocate- PULKIT THAREJA <br /></span><h2 class='h2class_new' style='font-weight:bold; font-size:1.1em'>Respondent and Advocate</h2><span class='Respondent_Advocate_table' style='float:left;border:1px solid #000; width:100%;text-align:left;margin-bottom:10px;padding-left:5px;'>1) DELHI DEVELOPMENT AUTHORITY<br> &nbsp;&nbsp; <br />  </span></table><div  style=' width:100%;'><h2 class='h2class' style='font-weight:bold;'>Subordinate Court Information</h2><span class='Lower_court_table' style='float:left;border:1px solid #000; width:100%;text-align:left; margin-bottom:10px; padding-left:5px; '><span  style='width:200px;display:inline-block;'>Court Number and Name</span><label style='text-align:left'>:&nbsp;---</label><br /><span  style='width:200px;display:inline-block;'>Case Number and Year</span><label style='text-align:left'>:&nbsp;2000</label><br /><span  style='width:200px;display:inline-block;'>Case Decision Date</span><label style='text-align:left'>:&nbsp;--</label><br /><span  style='width:200px;display:inline-block;'>State</span><label style='text-align:left;'>:&nbsp;Delhi</label><br /><span  style='width:200px;display:inline-block;'>District</span><label style='text-align:left;'>:&nbsp;</label><br /></div><h2 class='h2class' style='font-weight:bold;display:block;clear:both;'>IA Details</h2><table class='IAheading'  border='1' width='100%'><tr><th><b>IA Number </b></th><th><b>Party </b></th><th><b>Date of  Filing  </b></th><th><b>Next Date   </b></th><th><b>IA Status </b></th></tr><tr><td align='left' width='30%'>I.A./5346/2024  (5346            ) </br> <b>Classification :</b> </td><td>ABHISHEK SINGHAL<br/></td><td>05-03-2024 </td><td>06-03-2024 </td><td>Pending</td></tr><tr><td align='left' width='30%'>I.A./5347/2024  (5347            ) </br> <b>Classification :</b> </td><td>ABHISHEK SINGHAL<br/></td><td>05-03-2024 </td><td>06-03-2024 </td><td>Pending</td></tr><tr><td align='left' width='30%'>I.A./5348/2024  (5348            ) </br> <b>Classification :</b> </td><td>ABHISHEK SINGHAL<br/></td><td>05-03-2024 </td><td>06-03-2024 </td><td>Pending</td></tr></table><table  id='orderheading'><tr><td><br/><h2 class='h2class' style='font-weight:bold;'>Orders </h2></td></tr></table><table width="100%" cellspacing="0" cellpadding="1" align="center" border="1" class="order_table" ><tr><td style='width:71px;'> <font size='2'><strong> &nbsp;&nbsp;Order Number</strong></font></td> <td style='width:71px;'> <font size='2'><strong> &nbsp;&nbsp;Order on</strong></font></td><td style='width:330px;'> <font size='2'><strong> &nbsp;&nbsp;Judge</strong></font></td><td style='width:128px;'> <font size='2'><strong>&nbsp;&nbsp;Order Date </strong></font> </td>
+	
+	<td> <font size='2'><strong>&nbsp;&nbsp;Order Details </strong></font></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;1</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MS. JUSTICE PRATHIBA M. SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;06-03-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlJsglA18%2Fy2eizyB4F2vXup&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;2</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MS. JUSTICE PRATHIBA M. SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;20-03-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlJSeviPVFt95GGb8H3WaWgz&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;3</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MS. JUSTICE PRATHIBA M. SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;27-03-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlKF9bzcjwFekomazkxX3cuL&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;4</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE JASMEET SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;02-08-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlKULdSxwCJl3r9cg%2FHjZOr1&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;5</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE SACHIN DATTA </font></td><td style='border-top:none;'>&nbsp;&nbsp;12-11-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlJAYejYTukC9NsHE5eelWIA&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;6</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE SACHIN DATTA </font></td><td style='border-top:none;'>&nbsp;&nbsp;19-11-2024</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlKIQQcSPupJYwRku1ke%2F8dn&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;7</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE MANOJ KUMAR OHRI </font></td><td style='border-top:none;'>&nbsp;&nbsp;23-01-2025</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlJ7exvfKMdL1clSgu2YDyjd&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;8</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE JASMEET SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;05-05-2025</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlLJtUR2Tsr9PUrttdV76Lij&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;9</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;NO COURT NO COURT AT PRESENT </font></td><td style='border-top:none;'>&nbsp;&nbsp;08-09-2025</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlL1foQ5W%2BchV8D3y8yjmY59&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;10</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;HON'BLE MR. JUSTICE JASMEET SINGH </font></td><td style='border-top:none;'>&nbsp;&nbsp;17-12-2025</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlIQJeeUcDk3ARwjJcx4zXCk&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr><tr><td style='border-top:none;'>&nbsp;&nbsp;11</td><td align='left'>&nbsp;O.M.P./4/2024 </td><td align='left' style='width:330px;border-top:none;'><font size='2'>&nbsp;&nbsp;DELHI HIGH COURT,HON'BLE MR. JUSTICE SIDDHARTH MRIDUL,HON'BLE MR. JUSTICE ANISH DAYAL </font></td><td style='border-top:none;'>&nbsp;&nbsp;20-03-2026</font></td>
+			
+		
+		<td style=" border-top:none;" colspan='3'>	<a target='_blank' href ='cases/display_pdf.php?filename=bzPoyUlszYLCUcCpirIpqGq9GTceCFbzMB6kFybcBlKdWiApOq1WYwAuxlCnH6C9&caseno=O.M.P./4/2024&cCode=1&cino=DLHC010113912024&state_code=26&court_code=1&&appFlag=web' ></font> <font size='2' color='green'> &nbsp;&nbsp;View <span></span></font></a></td></tr></table><br />
+
+</table></table></table></div></div><div></div></div>
+
+</body>
+</html>

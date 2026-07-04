@@ -188,41 +188,35 @@ def test_parse_cause_list_empty():
 
 
 def test_parse_case_history(hcservices_case_history_html):
+    # Fixture is a real captured Delhi HC o_civil_case_history.php page
+    # (O.M.P. 4/2024). The HC layout has no "Business on Date" table — the
+    # hearing timeline is derived from the dated orders table.
     history = parse_case_history(
         hcservices_case_history_html, base_url="https://hcservices.ecourts.gov.in/hcservices"
     )
 
-    # Metadata from the label/value tables
-    assert history.cnr_number == "DLHC010582482024"
-    assert history.case_type == "WP(C) - WRIT PETITION (CIVIL)"
-    assert history.filing_number == "200300000032024"
-    assert history.filing_date == date(2024, 1, 5)
-    assert history.registration_number == "3/2024"
-    assert history.registration_date == date(2024, 1, 10)
-    assert history.stage == "Arguments"
-    assert "ABC INDUSTRIES LTD" in history.petitioner
-    assert "STATE POLLUTION CONTROL BOARD" in history.respondent
-    # Verbose "20th January 2024" date form is parsed too
-    assert history.first_hearing_date == date(2024, 1, 20)
-    assert history.next_hearing_date == date(2024, 3, 15)
-    assert "JUSTICE A. SHARMA" in history.judge
+    # CNR is shown dash-formatted on the page; parser collapses to canonical.
+    assert history.cnr_number == "DLHC010113912024"
+    assert history.filing_number == "O.M.P. /102456/2024"
+    assert history.filing_date == date(2024, 3, 1)
+    assert history.registration_number == "O.M.P. /4/2024"
+    assert history.registration_date == date(2024, 3, 5)
+    assert history.stage == "FRESH MATTERS and IAS"
+    # Verbose "11th August 2026" date form is parsed too.
+    assert history.first_hearing_date == date(2024, 3, 6)
+    assert history.next_hearing_date == date(2026, 8, 11)
+    assert "JUSTICE" in history.judge
 
-    # The chronological hearing table — the core deliverable
-    assert len(history.events) == 2
-    first = history.events[0]
-    assert first.business_date == date(2024, 1, 20)
-    assert first.next_date == date(2024, 2, 10)
-    assert first.purpose == "Admission"
-    assert "JUSTICE A. SHARMA" in first.judge
-
-    second = history.events[1]
-    assert second.business_date == date(2024, 2, 10)
-    assert second.purpose == "Arguments"
-
-    # Orders attached to the case
-    assert len(history.orders) == 1
-    assert history.orders[0].order_date == date(2024, 2, 10)
-    assert "enc_order_1" in history.orders[0].pdf_url
+    # The dated timeline — the core deliverable.
+    assert len(history.orders) == 11
+    assert len(history.events) == 11
+    first_order = history.orders[0]
+    assert first_order.order_date == date(2024, 3, 6)
+    assert "JUSTICE" in first_order.judge
+    assert "display_pdf.php" in first_order.pdf_url
+    # Events derived from the orders carry the same dates + judges.
+    assert history.events[0].business_date == date(2024, 3, 6)
+    assert history.events[0].judge == first_order.judge
 
 
 def test_parse_case_history_empty():

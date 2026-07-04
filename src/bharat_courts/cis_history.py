@@ -2,13 +2,24 @@
 
 Both the High Court portal (``o_civil_case_history.php``) and the District
 Court portal (``casestatus/viewHistory``) are front-ends over the same CIS
-(Case Information System) backend, so the case-history page is rendered as the
-same set of HTML tables in both: label/value metadata (case details, status,
-parties), a chronological "Case History" table (Judge | Business on Date |
-Hearing Date | Purpose), and an orders table.
+(Case Information System) backend. This parses either into a single
+:class:`CaseHistory`.
 
-Keeping the parser here — neutral to either portal — means the two clients
-share one implementation and one set of tests for that markup.
+The layout, confirmed against live pages, is a set of HTML tables:
+
+* ``case_details_table`` — Filing / Registration numbers + dates, CNR (shown
+  dash-formatted, e.g. ``DLHC01-011391-2024``).
+* a status table (``table_r``) — First/Next hearing date, Stage, Coram, as
+  ``<label><strong>label</strong></label> | <strong>value</strong>`` rows.
+* an orders table (``order_table``) — the dated record of orders with the
+  presiding judge and a PDF link. Columns vary by build, so it is parsed
+  **by header name**, not fixed position.
+* sometimes an IA table and, on some District builds, a classic
+  "Business on Date | Hearing Date | Purpose" history table.
+
+The hearing timeline comes from the business-history table when present
+(District), and is otherwise derived from the orders table (the HC pages carry
+no separate business table — each order is a dated hearing).
 """
 
 from __future__ import annotations
@@ -24,15 +35,11 @@ from bharat_courts.models import CaseHistory, CaseHistoryEvent, CaseOrder
 logger = logging.getLogger(__name__)
 
 DATE_FORMAT = "%d-%m-%Y"
-
-# History tables sometimes print dates as "10th January 2024" instead of
-# DD-MM-YYYY. Try the strict format first, then the verbose one.
 _ORDINAL_RE = re.compile(r"(\d{1,2})(st|nd|rd|th)", re.IGNORECASE)
-_CNR_RE = re.compile(r"[A-Z]{4}\d{12,}")
+_CNR_RE = re.compile(r"[A-Z]{4}\d{12}")
 
 
 def _clean_text(text: str | None) -> str:
-    """Strip and normalize whitespace."""
     if not text:
         return ""
     return re.sub(r"\s+", " ", text.strip())
@@ -57,18 +64,53 @@ def _parse_date(text: str) -> date | None:
 
 
 def _row_texts(row: Tag) -> list[str]:
-    """Return cleaned text for each cell (td/th) in a row."""
     return [_clean_text(c.get_text()) for c in row.find_all(["td", "th"])]
+
+
+def _table_classes(table: Tag) -> str:
+    return " ".join(table.get("class", [])).lower()
+
+
+def _header_texts(table: Tag) -> list[str]:
+    first = table.find("tr")
+    return [t.lower() for t in _row_texts(first)] if first else []
+
+
+def _looks_like_orders_table(table: Tag) -> bool:
+    if "order_table" in _table_classes(table):
+        return True
+    header = " ".join(_header_texts(table))
+    return "order date" in header or ("order number" in header and "order" in header)
+
+
+def _looks_like_business_history(table: Tag) -> bool:
+    if "history_table" in _table_classes(table):
+        return True
+    header = " ".join(_header_texts(table))
+    return "business on date" in header
+
+
+def _looks_like_ia_table(table: Tag) -> bool:
+    if "iaheading" in _table_classes(table):
+        return True
+    header = " ".join(_header_texts(table))
+    return "ia number" in header or "ia status" in header
+
+
+def _header_index(header: list[str], *names: str) -> int | None:
+    for i, text in enumerate(header):
+        if any(n in text for n in names):
+            return i
+    return None
 
 
 def _collect_label_values(soup: BeautifulSoup, skip: set[int]) -> dict[str, str]:
     """Flatten the label/value metadata tables into a {label: value} dict.
 
-    eCourts renders case metadata as pairwise ``label, value`` cells (often
-    two pairs per row: ``Filing Number | 123 | Filing Date | 01-01-2024``).
-    We walk every row pairwise and keep the first value seen for each label.
-    History/party/order tables are skipped by ``id(table)`` so their columns
-    don't pollute the label map.
+    Metadata is rendered as pairwise ``label, value`` cells (sometimes two pairs
+    per row). We walk every non-skipped table's rows pairwise, keeping the first
+    value per label. Order / IA / business-history tables are skipped so their
+    columns don't pollute the map.
     """
     out: dict[str, str] = {}
     for table in soup.find_all("table"):
@@ -78,131 +120,114 @@ def _collect_label_values(soup: BeautifulSoup, skip: set[int]) -> dict[str, str]
             texts = _row_texts(row)
             for i in range(0, len(texts) - 1, 2):
                 key = texts[i].rstrip(":").strip().lower()
-                val = texts[i + 1]
                 if key and key not in out:
-                    out[key] = val
+                    out[key] = texts[i + 1]
     return out
 
 
 def _first_label(labels: dict[str, str], *keys: str) -> str:
-    """Return the first non-empty value among the given label keys."""
     for key in keys:
-        val = labels.get(key)
-        if val:
-            return val
+        if labels.get(key):
+            return labels[key]
     return ""
 
 
-def _looks_like_history_table(table: Tag) -> bool:
-    """True if the table's header row names the 'Business on Date' column."""
-    if "history_table" in " ".join(table.get("class", [])).lower():
-        return True
-    first_row = table.find("tr")
-    if not first_row:
-        return False
-    header = " ".join(_row_texts(first_row)).lower()
-    return "business on date" in header or ("hearing date" in header and "purpose" in header)
+def _resolve_link(row: Tag, base_url: str) -> str:
+    link = row.find("a")
+    if not link or not link.get("href"):
+        return ""
+    href = link["href"].strip()
+    if href.startswith("http"):
+        return href
+    if not base_url:
+        return href
+    if href.startswith("/"):
+        return base_url + href
+    return f"{base_url}/{href}"
 
 
-def _looks_like_orders_table(table: Tag) -> bool:
-    """True if the table looks like the case's orders/judgment table."""
-    if "order_table" in " ".join(table.get("class", [])).lower():
-        return True
-    first_row = table.find("tr")
-    if not first_row:
-        return False
-    header = " ".join(_row_texts(first_row)).lower()
-    return "order date" in header or ("order number" in header and "order" in header)
+def _parse_orders(table: Tag, base_url: str) -> list[CaseOrder]:
+    """Parse the orders table by header name (column order varies by build)."""
+    rows = table.find_all("tr")
+    if not rows:
+        return []
+    header = _row_texts(rows[0])
+    hl = [h.lower() for h in header]
+    date_i = _header_index(hl, "order date", "date of order")
+    judge_i = _header_index(hl, "judge", "coram")
+
+    orders: list[CaseOrder] = []
+    for row in rows[1:]:
+        texts = _row_texts(row)
+        if not texts:
+            continue
+        order_date = None
+        if date_i is not None and date_i < len(texts):
+            order_date = _parse_date(texts[date_i])
+        if order_date is None:  # fall back to the first date-looking cell
+            for t in texts:
+                order_date = _parse_date(t)
+                if order_date:
+                    break
+        if order_date is None:
+            continue
+        judge = texts[judge_i] if judge_i is not None and judge_i < len(texts) else ""
+        orders.append(
+            CaseOrder(
+                order_date=order_date,
+                order_type="Order",
+                judge=judge,
+                pdf_url=_resolve_link(row, base_url),
+            )
+        )
+    return orders
 
 
-def _parse_history_rows(table: Tag) -> list[CaseHistoryEvent]:
-    """Parse the 'Case History' table (Judge | Business Date | Hearing Date | Purpose)."""
+def _parse_business_history(table: Tag) -> list[CaseHistoryEvent]:
+    """Parse a District-style 'Business on Date | Hearing Date | Purpose' table."""
     events: list[CaseHistoryEvent] = []
-    for row in table.find_all("tr"):
+    rows = table.find_all("tr")
+    header = [h.lower() for h in _row_texts(rows[0])] if rows else []
+    judge_i = _header_index(header, "judge", "coram")
+    bus_i = _header_index(header, "business on date")
+    hear_i = _header_index(header, "hearing date")
+    purp_i = _header_index(header, "purpose")
+    for row in rows[1:]:
         if row.find("th"):
             continue
-        cols = row.find_all("td")
-        if len(cols) < 3:
+        texts = _row_texts(row)
+        if len(texts) < 3:
             continue
-        judge = _clean_text(cols[0].get_text())
-        business_date = _parse_date(cols[1].get_text())
-        next_date = _parse_date(cols[2].get_text()) if len(cols) > 2 else None
-        purpose = _clean_text(cols[3].get_text()) if len(cols) > 3 else ""
-        if not (business_date or next_date or purpose):
+
+        def cell(idx, default):
+            return texts[idx] if idx is not None and idx < len(texts) else texts[default]
+
+        business = _parse_date(cell(bus_i, 1))
+        nxt = _parse_date(cell(hear_i, 2))
+        purpose = cell(purp_i, 3) if (purp_i is not None or len(texts) > 3) else ""
+        judge = cell(judge_i, 0) if judge_i is not None else texts[0]
+        if not (business or nxt or purpose):
             continue
         events.append(
-            CaseHistoryEvent(
-                business_date=business_date,
-                next_date=next_date,
-                purpose=purpose,
-                judge=judge,
-            )
+            CaseHistoryEvent(business_date=business, next_date=nxt,
+                             purpose=purpose, judge=judge)
         )
     return events
 
 
-def _parse_history_orders(table: Tag, base_url: str, order_path: str) -> list[CaseOrder]:
-    """Parse the case's orders table (Order Number | Order Date | link)."""
-    orders: list[CaseOrder] = []
-    for row in table.find_all("tr"):
-        if row.find("th"):
-            continue
-        cols = row.find_all("td")
-        if len(cols) < 2:
-            continue
-        order_date = _parse_date(cols[1].get_text())
-        if not order_date:
-            # Some layouts put the date in the first column.
-            order_date = _parse_date(cols[0].get_text())
-        if not order_date:
-            continue
-        pdf_url = ""
-        link = row.find("a")
-        if link and link.get("href"):
-            href = link["href"].strip()
-            if href.startswith("http"):
-                pdf_url = href
-            elif base_url:
-                pdf_url = f"{base_url}/{order_path.strip('/')}/{href.lstrip('/')}"
-            else:
-                pdf_url = href
-        orders.append(CaseOrder(order_date=order_date, order_type="Order", pdf_url=pdf_url))
-    return orders
-
-
-def parse_cis_case_history(
-    raw: str,
-    base_url: str = "",
-    order_path: str = "cases_qry",
-) -> CaseHistory:
+def parse_cis_case_history(raw: str, base_url: str = "", order_path: str = "") -> CaseHistory:
     """Parse a CIS case-history page into a :class:`CaseHistory`.
 
-    Works for both the HC (``o_civil_case_history.php``) and District
-    (``viewHistory``) history pages, which share CIS markup.
-
-    Args:
-        raw: Raw HTML from the history page.
-        base_url: Base URL for resolving relative order/PDF links.
-        order_path: Path segment under ``base_url`` where order links live
-            (``cases_qry`` for HC, ``''`` for district — district order hrefs
-            are usually absolute).
-
-    Returns:
-        A :class:`CaseHistory`. Treat a blank ``cnr_number`` with no
-        ``events`` as "not found".
+    ``order_path`` is accepted for backwards compatibility but no longer used —
+    order links are resolved directly against ``base_url``.
     """
     soup = BeautifulSoup(raw, "lxml")
     history = CaseHistory()
 
-    # Locate the structured (non-label) tables first so we can both parse them
-    # and exclude them from the pairwise label scan.
-    history_tables = [t for t in soup.find_all("table") if _looks_like_history_table(t)]
-    order_tables = [
-        t
-        for t in soup.find_all("table")
-        if _looks_like_orders_table(t) and t not in history_tables
-    ]
-    skip = {id(t) for t in history_tables + order_tables}
+    order_tables = [t for t in soup.find_all("table") if _looks_like_orders_table(t)]
+    business_tables = [t for t in soup.find_all("table") if _looks_like_business_history(t)]
+    ia_tables = [t for t in soup.find_all("table") if _looks_like_ia_table(t)]
+    skip = {id(t) for t in order_tables + business_tables + ia_tables}
 
     labels = _collect_label_values(soup, skip)
 
@@ -211,10 +236,13 @@ def parse_cis_case_history(
     history.filing_date = _parse_date(_first_label(labels, "filing date"))
     history.registration_number = _first_label(labels, "registration number")
     history.registration_date = _parse_date(_first_label(labels, "registration date"))
-    cnr = _first_label(labels, "cnr number", "cnr")
-    # The CNR value cell sometimes trails a "(Note the CNR ...)" hint.
-    cnr_match = _CNR_RE.search(cnr)
-    history.cnr_number = cnr_match.group(0) if cnr_match else cnr
+
+    raw_cnr = _first_label(labels, "cnr number", "cnr")
+    # CNR is shown dash-formatted (DLHC01-011391-2024) — collapse to canonical.
+    collapsed = re.sub(r"[^A-Z0-9]", "", raw_cnr.upper())
+    cnr_match = _CNR_RE.search(collapsed)
+    history.cnr_number = cnr_match.group(0) if cnr_match else raw_cnr
+
     history.status = _first_label(labels, "case status", "status")
     history.stage = _first_label(labels, "stage of case", "case stage")
     history.disposal_nature = _first_label(labels, "nature of disposal")
@@ -228,15 +256,21 @@ def parse_cis_case_history(
     history.petitioner = _first_label(labels, "petitioner and advocate", "petitioner")
     history.respondent = _first_label(labels, "respondent and advocate", "respondent")
 
-    if history_tables:
-        history.events = _parse_history_rows(history_tables[0])
     if order_tables:
-        history.orders = _parse_history_orders(order_tables[0], base_url, order_path)
+        history.orders = _parse_orders(order_tables[0], base_url)
+
+    if business_tables:
+        history.events = _parse_business_history(business_tables[0])
+    elif history.orders:
+        # HC pages have no business-history table — each order is a dated hearing.
+        history.events = [
+            CaseHistoryEvent(business_date=o.order_date, next_date=None,
+                             purpose="Order", judge=o.judge)
+            for o in history.orders
+        ]
 
     logger.info(
         "Parsed CIS case history cnr=%s events=%d orders=%d",
-        history.cnr_number or "?",
-        len(history.events),
-        len(history.orders),
+        history.cnr_number or "?", len(history.events), len(history.orders),
     )
     return history
