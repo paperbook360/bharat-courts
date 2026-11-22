@@ -22,6 +22,13 @@ from bs4 import BeautifulSoup, Tag
 
 from bharat_courts.cis_history import parse_cis_case_history
 from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListPDF
+from bharat_courts.models import (
+    AdvocateSearch,
+    CaseInfo,
+    CaseOrder,
+    CauseListEntry,
+    CauseListPDF,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,15 +41,21 @@ DATE_FORMAT = "%d-%m-%Y"
 
 
 def _parse_date(text: str) -> date | None:
-    """Parse DD-MM-YYYY date string."""
+    """Parse a portal date string.
+
+    Most endpoints use DD-MM-YYYY, but the advocate cause list returns
+    ``date_next_list`` as ISO (YYYY-MM-DD), so ISO is tried as a fallback.
+    """
     text = text.strip()
-    if not text:
+    if not text or text.lower() in {"none", "null", "-", "--"}:
         return None
-    try:
-        return datetime.strptime(text, DATE_FORMAT).date()
-    except ValueError:
-        logger.debug("Could not parse date: %s", text)
-        return None
+    for fmt in (DATE_FORMAT, "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    logger.debug("Could not parse date: %s", text)
+    return None
 
 
 def _clean_text(text: str | None) -> str:
@@ -88,11 +101,17 @@ class ServerError(Exception):
     """Raised on a non-empty Error field from the server."""
 
 
-def _parse_json_envelope(raw: str) -> tuple[list[dict], int]:
+def _parse_json_envelope(raw: str) -> tuple[list[dict], int, dict]:
     """Parse the outer JSON envelope from showRecords responses.
 
+    The envelope itself is returned alongside the rows because some searches
+    keep more than the rows — an advocate search reads ``adv_name`` off it —
+    and a second :func:`json.loads` would both double the parse cost on a
+    multi-MB response and skip the leniency below.
+
     Returns:
-        (records_list, total_count).
+        (records_list, total_count, envelope). The envelope is ``{}`` when
+        the response was not JSON at all.
 
     Raises:
         CaptchaError: If the captcha was wrong.
@@ -116,7 +135,7 @@ def _parse_json_envelope(raw: str) -> tuple[list[dict], int]:
             raise ServerError(err)
 
         con = data.get("con")
-        total = int(data.get("totRecords", 0))
+        total = int(data.get("totRecords") or 0)
 
         if isinstance(con, list) and con:
             # con is a list of JSON-encoded strings
@@ -126,16 +145,37 @@ def _parse_json_envelope(raw: str) -> tuple[list[dict], int]:
                     records = json.loads(inner, strict=False)
                 except json.JSONDecodeError:
                     logger.warning("Could not parse inner con JSON")
-                    return [], total
+                    return [], total, data
             elif isinstance(inner, dict):
                 records = [inner]
             else:
                 records = []
-            return records if isinstance(records, list) else [], total
-        return [], total
+            return records if isinstance(records, list) else [], total, data
+        return [], total, data
 
     # Not JSON at all
-    return [], 0
+    return [], 0, {}
+
+
+#: ``{"con": "Invalid Captcha"}`` — but the wording drifts, so match any
+#: ``con`` *string* mentioning a captcha, which is exactly what
+#: :func:`_parse_json_envelope` raises :class:`CaptchaError` on. A successful
+#: response carries ``"con": [...]``, a list, so it can never match.
+_CAPTCHA_REJECTION_RE = re.compile(r'"con"\s*:\s*"[^"]*captcha', re.IGNORECASE)
+
+
+def is_captcha_rejection(raw: str) -> bool:
+    """Whether a showRecords response is the server refusing the CAPTCHA.
+
+    The retry loop needs this verdict without paying for a full parse — a
+    live advocate search answers with several MB — and it has to agree with
+    :func:`_parse_json_envelope`. A quick-check that knows only the literal
+    "Invalid Captcha" lets a reworded rejection through as a success; the
+    parse then raises :class:`CaptchaError` on the first attempt with every
+    remaining retry unused, and this portal's error wording has drifted
+    before.
+    """
+    return bool(_CAPTCHA_REJECTION_RE.search(raw))
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +199,17 @@ def parse_case_status(raw: str) -> list[CaseInfo]:
     if "<table" in raw.lower():
         return _parse_case_status_html(raw)
 
-    records, total = _parse_json_envelope(raw)
+    records, total, _ = _parse_json_envelope(raw)
+    return _case_infos_from_records(records, total)
+
+
+def _case_infos_from_records(records: list[dict], total: int) -> list[CaseInfo]:
+    """Map already-parsed showRecords rows to :class:`CaseInfo`.
+
+    Split out of :func:`parse_case_status` so a caller that has already
+    parsed the envelope (see :func:`parse_advocate_search`) can reuse the
+    mapping without decoding the response a second time.
+    """
     results = []
     for rec in records:
         case_no2 = str(rec.get("case_no2", ""))
@@ -180,6 +230,124 @@ def parse_case_status(raw: str) -> list[CaseInfo]:
 
     logger.info("Parsed %d/%d case status records", len(results), total)
     return results
+
+
+#: "MR. HEMAL SHAH(6960)" — name, then the portal's internal advocate id.
+_ADV_ECHO_RE = re.compile(r"^(.*?)\s*\((\d+)\)\s*$")
+
+
+def parse_advocate_search(raw: str) -> AdvocateSearch:
+    """Parse an advocate search, keeping the advocate the portal matched.
+
+    :func:`parse_case_status` discards the envelope, which is where the only
+    confirmation of a bar code lives. Nothing else validates one — the
+    portal's form takes the state part as free text on both High Court and
+    district — so a mistyped code is not an error, just a search that finds
+    nothing. The echo is what separates "this advocate has no pending
+    matters" from "this bar code does not exist", and those need different
+    words in front of a lawyer who has just signed up.
+
+    Goes through :func:`_parse_json_envelope` like its siblings, so it
+    inherits their handling of session-expired HTML, control characters in
+    names, and a BOM behind leading whitespace — and parses the response
+    once, which matters when a live bar code answers with thousands of rows.
+    """
+    # An HTML table means the portal answered with a page rather than the
+    # JSON envelope, so there is no echo to keep — only the rows.
+    if "<table" in raw.lower():
+        return AdvocateSearch(cases=_parse_case_status_html(raw))
+
+    records, total, envelope = _parse_json_envelope(raw)
+    echoed = _clean_text(envelope.get("adv_name") or "")
+    name, code = echoed, ""
+    m = _ADV_ECHO_RE.match(echoed)
+    if m:
+        name, code = m.group(1).strip(), m.group(2)
+    return AdvocateSearch(
+        raw_name=echoed,
+        name=name,
+        code=code,
+        total_records=total,
+        cases=_case_infos_from_records(records, total),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Advocate cause list — JSON-based
+# ---------------------------------------------------------------------------
+
+
+def parse_advocate_cause_list(raw: str) -> list[CauseListEntry]:
+    """Parse an advocate's cause list (``search_type=3`` from showRecords).
+
+    Shares the ``{"con": ["[{...}]"]}`` envelope with case status, but the
+    records carry listing fields that plain case status does not:
+    ``date_next_list, purpose_name, court_no, judgename``.
+
+    Two portal quirks worth knowing:
+
+    - **Rows are a cross-product of parties and judges, not one per case.**
+      Verified on GJHC240569342026, which returned **8 rows — 4 petitioners
+      by the 2 judges of a division bench**. A count of rows is not a count
+      of matters, and :func:`dedupe_by_cnr` collapses both dimensions, so the
+      judge it keeps is one of the bench rather than the coram.
+    - **Both dates are returned per row.** ``date_next_list`` is the listing
+      being queried and ``todays_date`` is when the matter was last in court
+      — so on a board fetched for 20-08-2026, ``todays_date`` read 18-08-2026.
+      They are not two names for the same day.
+    - **``court_no`` is an internal establishment code** (e.g. "5377"), not
+      the court number shown on a display board. Join to a board on
+      ``judge`` instead.
+
+    No item/serial number is returned — that lives only in the cause list
+    PDF, so :attr:`CauseListEntry.item_number` is left empty here.
+    """
+    records, total, _ = _parse_json_envelope(raw)
+    results = []
+    for rec in records:
+        case_no2 = str(rec.get("case_no2", ""))
+        case_year = str(rec.get("case_year", ""))
+        results.append(
+            CauseListEntry(
+                serial_number=0,
+                case_number=f"{case_no2}/{case_year}" if case_no2 and case_year else "",
+                case_type=rec.get("type_name") or "",
+                petitioner=html.unescape(rec.get("pet_name") or ""),
+                respondent=html.unescape(rec.get("res_name") or ""),
+                advocate_petitioner=html.unescape(rec.get("adv_name1") or ""),
+                advocate_respondent=html.unescape(rec.get("adv_name2") or ""),
+                court_number=str(rec.get("court_no") or ""),
+                judge=html.unescape(rec.get("judgename") or ""),
+                listing_date=_parse_date(str(rec.get("date_next_list") or "")),
+                business_date=_parse_date(str(rec.get("todays_date") or "")),
+                cnr_number=rec.get("cino") or "",
+                purpose=html.unescape(rec.get("purpose_name") or ""),
+            )
+        )
+
+    logger.info("Parsed %d/%d advocate cause list rows", len(results), total)
+    return results
+
+
+def dedupe_by_cnr(entries: list[CauseListEntry]) -> list[CauseListEntry]:
+    """Collapse duplicate rows into one entry per case, preserving order.
+
+    The portal repeats a case once per party *per judge*, so a 14-row
+    response can be 4 actual matters. The first row for each CNR is kept.
+
+    Note what that discards: on a division bench the surviving row names one
+    judge, not the coram, and it names one party of several. Callers that
+    need either should group the raw rows themselves rather than use this.
+    """
+    seen: set[str] = set()
+    out = []
+    for e in entries:
+        key = e.cnr_number or f"{e.case_type}/{e.case_number}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(e)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +430,7 @@ def parse_orders(
     stripped = raw.strip().lstrip("\ufeff")
     if not stripped.startswith("<"):
         try:
-            records, _ = _parse_json_envelope(stripped)
+            records, _, _ = _parse_json_envelope(stripped)
             return _orders_from_json(records, base_url, bench_code, state_code)
         except Exception:
             pass  # Fall through to HTML parsing
@@ -403,7 +571,9 @@ def parse_cause_list(html: str, base_url: str = "") -> list[CauseListPDF]:
             if href.startswith("http"):
                 pdf_url = href
             elif base_url:
-                pdf_url = f"{base_url}/cases_qry/{href}"
+                # hrefs like "cases/display_causelist_pdf.php?..." are relative
+                # to the /hcservices root (the main page), not cases_qry/
+                pdf_url = f"{base_url}/{href.lstrip('/')}"
             else:
                 pdf_url = href
 

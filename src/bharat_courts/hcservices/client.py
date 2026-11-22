@@ -15,21 +15,35 @@ Flow:
 from __future__ import annotations
 
 import logging
+import re
 
 from bharat_courts.captcha import default_solver
 from bharat_courts.captcha.base import CaptchaSolver
+from bharat_courts.casedetail import parse_case_detail
 from bharat_courts.config import BharatCourtsConfig
 from bharat_courts.config import config as default_config
 from bharat_courts.hcservices import endpoints
 from bharat_courts.hcservices.parser import (
     CaptchaError,
     parse_case_history,
+    is_captcha_rejection,
+    parse_advocate_cause_list,
+    parse_advocate_search,
     parse_case_status,
     parse_cause_list,
     parse_orders,
 )
 from bharat_courts.http import RateLimitedClient
 from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListPDF, Court
+from bharat_courts.models import (
+    AdvocateSearch,
+    CaseDetail,
+    CaseInfo,
+    CaseOrder,
+    CauseListEntry,
+    CauseListPDF,
+    Court,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,15 +128,24 @@ class HCServicesClient:
                 logger.info("CAPTCHA retry %d/%d — new session", attempt + 1, max_retries)
             await self._init_session()
             captcha = await self._solve_captcha()
+            if not captcha:
+                # The OCR solver discards unusable decodes (wrong length /
+                # non-alphanumeric). Sending one anyway earns ERROR_VAL, which
+                # this loop doesn't retry on — the whole call then fails on a
+                # single bad OCR read (#5). Skip straight to a fresh session.
+                logger.warning("CAPTCHA attempt %d skipped (solver returned empty)", attempt + 1)
+                continue
             form = form_builder(captcha)
             resp = await self._http.post(
                 url,
                 data=form,
                 headers={"Referer": endpoints.MAIN_PAGE_URL},
             )
-            # Quick-check for captcha error before full parse
-            text = resp.text.strip().lstrip("\ufeff")
-            if '"Invalid Captcha"' in text or '"con":"Invalid Captcha"' in text:
+            # Quick-check for captcha error before full parse. Uses the same
+            # condition the parser raises CaptchaError on, so a reworded
+            # rejection is retried here rather than escaping as an exception
+            # with every remaining attempt unused.
+            if is_captcha_rejection(resp.text):
                 logger.warning("CAPTCHA attempt %d failed (invalid)", attempt + 1)
                 continue
             return resp
@@ -253,6 +276,192 @@ class HCServicesClient:
         if not history.cnr_number:
             history.cnr_number = cino
         return history
+    async def case_status_by_advocate(
+        self,
+        court: Court,
+        *,
+        advocate_name: str | None = None,
+        bar_code: str | None = None,
+        bench_code: str = "1",
+        status_filter: str = "Both",
+    ) -> list[CaseInfo]:
+        """Search an advocate's cases by name or bar registration number.
+
+        Unlike :meth:`case_status_by_party` this needs no year, so a single
+        call returns the advocate's whole book — useful for onboarding a
+        practice without entering case numbers by hand.
+
+        Prefer the bar code. The portal resolves it to the advocate itself
+        and echoes the resolution back in the response's ``adv_name``
+        ("G/504/2011" answered with "MR. HEMAL SHAH(6960)"), so the result is
+        exact and needs no filtering.
+
+        Name search is a substring match and can pull in other advocates.
+        **Filtering it on the bracketed court id silently loses matters**:
+        for G/504/2011 the id appears on 6,666 rows but 97 more — 64 further
+        CNRs, all filed 2015 and earlier — carry the bare name with no id at
+        all. Both searches returned the same 2,779 matters; only the
+        id-filtered subset was short.
+
+        Args:
+            court: Court object.
+            advocate_name: Advocate name, full or partial (min 3 chars).
+            bar_code: Bar registration number as ``<STATE>/<NUMBER>/<YEAR>``,
+                e.g. "G/504/2011".
+            bench_code: Bench code from :meth:`list_benches` (default "1").
+            status_filter: "Pending", "Disposed", or "Both".
+
+        Returns:
+            List of matching CaseInfo objects. Results are one row per
+            party, so a case with several petitioners repeats.
+
+        Raises:
+            ValueError: If neither or both of advocate_name / bar_code given.
+
+        See also:
+            :meth:`advocate_search`, the same request kept whole. This is a
+            thin view over it — call that one directly if you also need to
+            know *whether* the portal recognised the advocate, rather than
+            spending a second session and CAPTCHA solve to find out.
+        """
+        result = await self.advocate_search(
+            court,
+            advocate_name=advocate_name,
+            bar_code=bar_code,
+            bench_code=bench_code,
+            status_filter=status_filter,
+        )
+        return result.cases
+
+    async def advocate_search(
+        self,
+        court: Court,
+        *,
+        advocate_name: str | None = None,
+        bar_code: str | None = None,
+        bench_code: str = "1",
+        status_filter: str = "Both",
+    ) -> AdvocateSearch:
+        """Search an advocate's cases, keeping who the portal matched.
+
+        The whole of the :meth:`case_status_by_advocate` request — that
+        method is now a view over this one, returning only ``.cases`` — so
+        the advocate the portal resolved the query to survives alongside the
+        cases: ``G/504/2011`` comes back as ``MR. HEMAL SHAH(6960)``.
+
+        That echo is the positive confirmation a bar code is real, and it is
+        worth having because "you have no pending matters" reads very
+        differently from "that bar number does not exist" to someone who has
+        just signed up.
+
+        Measured live: ``G/504/2011`` answered ``found=True``,
+        ``name="MR. HEMAL SHAH"``, ``code="6960"``, 2,704 rows, while
+        ``G/999999/1999`` raised ``ServerError: ERROR_VAL``.
+
+        **The negative signal is ambiguous, though.** ``ERROR_VAL`` is also
+        what a transient refusal looks like — a seeding run saw two dates
+        fail that had answered minutes earlier — so a single error does not
+        prove a bar code wrong. Retry before telling a lawyer their number is
+        invalid; only ``.found`` is unambiguous.
+
+        Returns:
+            An :class:`AdvocateSearch`. Check ``.found`` before ``.cases``.
+
+        Raises:
+            ValueError: If neither or both of advocate_name / bar_code given.
+        """
+        # Before the session and the CAPTCHA solve, not inside the retry
+        # loop's form_builder — a manual solver blocks on a human at that
+        # point, and the request was never going to be buildable.
+        endpoints.validate_advocate_query(advocate_name, bar_code)
+
+        def build_form(captcha: str) -> dict:
+            return endpoints.case_status_by_advocate_form(
+                state_code=court.state_code,
+                court_code=bench_code,
+                captcha=captcha,
+                advocate_name=advocate_name,
+                bar_code=bar_code,
+                status_filter=status_filter,
+            )
+
+        resp = await self._post_with_captcha_retry(endpoints.SHOW_RECORDS_URL, build_form)
+        result = parse_advocate_search(resp.text)
+        for r in result.cases:
+            r.court_name = court.name
+        return result
+
+    async def advocate_cause_list(
+        self,
+        court: Court,
+        *,
+        bar_code: str,
+        causelist_date: str,
+        bench_code: str = "1",
+    ) -> list[CauseListEntry]:
+        """Fetch an advocate's cause list for a given date.
+
+        This is the court's own answer to "what do I have on this date",
+        so it needs no matching against a party or advocate name.
+
+        Rows are per-party; pass the result through
+        :func:`~bharat_courts.hcservices.parser.dedupe_by_cnr` for one entry
+        per case. No item/serial number is returned — that appears only in
+        the cause list PDF.
+
+        Args:
+            court: Court object.
+            bar_code: Bar registration number, e.g. "G/504/2011".
+            causelist_date: Listing date as ``DD-MM-YYYY``. The portal
+                rejects dates more than one month ahead.
+            bench_code: Bench code from :meth:`list_benches` (default "1").
+
+        Returns:
+            List of CauseListEntry, one per party per listed case.
+        """
+
+        def build_form(captcha: str) -> dict:
+            return endpoints.advocate_cause_list_form(
+                state_code=court.state_code,
+                court_code=bench_code,
+                captcha=captcha,
+                bar_code=bar_code,
+                causelist_date=causelist_date,
+            )
+
+        resp = await self._post_with_captcha_retry(endpoints.SHOW_RECORDS_URL, build_form)
+        return parse_advocate_cause_list(resp.text)
+
+    async def case_status_by_cnr(self, cnr: str) -> CaseDetail:
+        """Look up a case by its CNR number.
+
+        This returns considerably more than :meth:`case_status`: the search
+        endpoints answer with identity only, leaving ``status`` and
+        ``next_hearing_date`` empty, whereas a CNR lookup returns the whole
+        case page — stage, coram, every party with advocates, the acts, the
+        full hearing history and the orders — in a single request.
+
+        Args:
+            cnr: 16-character CNR, e.g. "GJHC240464312025". Hyphens and
+                spaces are stripped.
+
+        Returns:
+            A CaseDetail. Sections the case does not have (no orders yet, no
+            acts recorded) come back empty rather than raising.
+
+        Raises:
+            ValueError: If the CNR is not 16 alphanumeric characters.
+            CaptchaError: If every CAPTCHA attempt failed.
+        """
+        cleaned = re.sub(r"[\s-]", "", cnr).upper()
+        if len(cleaned) != 16 or not cleaned.isalnum():
+            raise ValueError(f"CNR must be 16 alphanumeric characters, got {cnr!r}")
+
+        def build_form(captcha: str) -> dict:
+            return endpoints.case_status_by_cnr_form(cnr=cleaned, captcha=captcha)
+
+        resp = await self._post_with_captcha_retry(endpoints.INDEX_QRY_URL, build_form)
+        return parse_case_detail(resp.text, cnr=cleaned, base_url=endpoints.BASE_URL)
 
     async def court_orders(
         self,

@@ -259,16 +259,19 @@ async def test_app_token_rotation(fast_config, captcha_solver):
 
 
 @pytest.mark.asyncio
-async def test_list_states(fast_config, captcha_solver):
-    """list_states returns the static state code mapping."""
-    async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
-        states = await client.list_states()
+async def test_bundled_state_snapshot():
+    """The offline DISTRICT_STATES snapshot must carry the codes verified
+    against the live portal on 2026-08-23 (#25 — 13 of 36 had drifted,
+    with Delhi's old code "7" actually meaning Jharkhand)."""
+    from bharat_courts.districtcourts.endpoints import DISTRICT_STATES
 
-    assert "8" in states
-    assert states["8"] == "Bihar"
-    assert "7" in states
-    assert states["7"] == "Delhi"
-    assert len(states) == 36
+    assert len(DISTRICT_STATES) == 36
+    assert DISTRICT_STATES["Bihar"] == "8"
+    assert DISTRICT_STATES["Delhi"] == "26"
+    assert DISTRICT_STATES["Jharkhand"] == "7"
+    assert DISTRICT_STATES["Maharashtra"] == "1"
+    assert DISTRICT_STATES["Haryana"] == "14"
+    assert DISTRICT_STATES["Tamil Nadu"] == "10"
 
 
 # Regression tests for the field-name + court-name fixes (issue #3) ---------
@@ -447,3 +450,365 @@ async def test_cause_list_raises_on_unknown_court_no(fast_config, captcha_solver
                     court_no="9^9",
                     civil=True,
                 )
+
+
+# ------------------------------------------------------------------
+# Anti-bot "delimeter" header (portal change ~2026-07-22)
+# ------------------------------------------------------------------
+
+#: Minimal stand-ins for the portal's homepage + components.js.
+_HOME_HTML = '<html><script src="/ecourtindia_v6/js/components.js?v=1784899796"></script></html>'
+
+
+def _components_js(delimeter: str, companion: str = "Xgy786trbsd7y") -> str:
+    """Stand-in for the portal's components.js, in its current shape: the
+    secret plus a headers block naming which headers carry it."""
+    return (
+        "function ajaxCall(jsonobj)\n{\n"
+        f'\tvar delimeter="{delimeter}";\n'
+        "\t$.ajax({\n"
+        "\t\theaders: {\n"
+        '\t\t\t"delimeter": delimeter,\n'
+        f'\t\t\t"{companion}":delimeter\n'
+        "\t\t},\n"
+        "\t});\n}"
+    )
+
+
+def _mock_session_init_with_delimeter(delimeter: str):
+    """Session init where components.js serves a real rotating secret."""
+    respx.get(url__regex=r".*js/components\.js.*").mock(
+        return_value=Response(200, text=_components_js(delimeter))
+    )
+    respx.get(url__startswith=CAPTCHA_IMAGE_URL).mock(
+        return_value=Response(200, content=b"fake_captcha_image")
+    )
+    respx.get(url__startswith=BASE_URL).mock(return_value=Response(200, text=_HOME_HTML))
+
+
+@pytest.mark.asyncio
+async def test_ajax_posts_carry_scraped_delimeter_headers(fast_config, captcha_solver):
+    """Every AJAX POST must carry the secret scraped from components.js under
+    *every* header name that block names — without them the portal rejects
+    everything, including the CAPTCHA-free dropdowns."""
+    districts_html = (FIXTURES_DIR / "districtcourts_districts.html").read_text()
+    seen = []
+
+    def _capture(request):
+        seen.append(dict(request.headers))
+        return _ajax_response(dist_list=districts_html)
+
+    with respx.mock:
+        _mock_session_init_with_delimeter("73vmgasjxcminndsf846Pq")
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*fillDistrict").mock(side_effect=_capture)
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            await client.list_districts("8")
+
+    assert seen, "fillDistrict was never called"
+    assert seen[0]["delimeter"] == "73vmgasjxcminndsf846Pq"
+    assert seen[0]["xgy786trbsd7y"] == "73vmgasjxcminndsf846Pq"
+    assert "abc" not in seen[0], "the pre-2026-08-04 decoy must no longer be sent"
+
+
+@pytest.mark.asyncio
+async def test_rotated_delimeter_is_rescraped_and_request_retried(fast_config, captcha_solver):
+    """The secret rotates roughly hourly. If it turns over mid-session the
+    portal answers 'Invalid Request'; the client must re-scrape and replay
+    the request rather than failing the query."""
+    districts_html = (FIXTURES_DIR / "districtcourts_districts.html").read_text()
+    invalid = Response(
+        200,
+        text=json.dumps(
+            {
+                "errormsg": "<strong>Oops!</strong>There is something wrong.....!!!, "
+                "Invalid Request...!Try once again",
+                "app_token": "",
+            }
+        ),
+    )
+    attempts = []
+
+    def _fill_district(request):
+        attempts.append(request.headers.get("delimeter"))
+        # Only the freshly-rotated secret is accepted.
+        if request.headers.get("delimeter") == "NEWSECRET":
+            return _ajax_response(dist_list=districts_html)
+        return invalid
+
+    with respx.mock:
+        respx.get(url__startswith=CAPTCHA_IMAGE_URL).mock(
+            return_value=Response(200, content=b"fake_captcha_image")
+        )
+        # components.js serves the stale value first, then rotates.
+        respx.get(url__regex=r".*js/components\.js.*").mock(
+            side_effect=[
+                Response(200, text=_components_js("STALESECRET")),
+                Response(200, text=_components_js("NEWSECRET")),
+            ]
+        )
+        respx.get(url__startswith=BASE_URL).mock(return_value=Response(200, text=_HOME_HTML))
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*fillDistrict").mock(side_effect=_fill_district)
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            districts = await client.list_districts("8")
+
+    assert attempts == ["STALESECRET", "NEWSECRET"], attempts
+    assert districts["1"] == "Patna"
+
+
+@pytest.mark.asyncio
+async def test_renamed_companion_header_is_rescraped_and_request_retried(
+    fast_config, captcha_solver
+):
+    """Regression for #17: the portal renames the companion header, not just
+    the secret. A rejection must re-scrape the *names* too, otherwise the whole
+    backend stays broken until someone edits a constant."""
+    districts_html = (FIXTURES_DIR / "districtcourts_districts.html").read_text()
+    invalid = Response(
+        200,
+        text=json.dumps(
+            {
+                "errormsg": "<strong>Oops!</strong>There is something wrong..!!!, "
+                "Invalid Request...!! Try once again",
+                "app_token": "",
+            }
+        ),
+    )
+    attempts = []
+
+    def _fill_district(request):
+        attempts.append(sorted(h for h in request.headers if h.startswith(("delimeter", "x"))))
+        # The secret never changes here — only the header carrying it does.
+        if request.headers.get("brandNewName") == "SAMESECRET":
+            return _ajax_response(dist_list=districts_html)
+        return invalid
+
+    with respx.mock:
+        respx.get(url__startswith=CAPTCHA_IMAGE_URL).mock(
+            return_value=Response(200, content=b"fake_captcha_image")
+        )
+        respx.get(url__regex=r".*js/components\.js.*").mock(
+            side_effect=[
+                Response(200, text=_components_js("SAMESECRET", companion="oldName")),
+                Response(200, text=_components_js("SAMESECRET", companion="brandNewName")),
+            ]
+        )
+        respx.get(url__startswith=BASE_URL).mock(return_value=Response(200, text=_HOME_HTML))
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*fillDistrict").mock(side_effect=_fill_district)
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            districts = await client.list_districts("8")
+
+    assert len(attempts) == 2, attempts
+    assert districts["1"] == "Patna"
+
+
+@pytest.mark.asyncio
+async def test_invalid_request_not_retried_when_delimeter_unchanged(fast_config, captcha_solver):
+    """If re-scraping yields the same secret the rejection is about something
+    else — surface it instead of silently replaying the request forever."""
+    from bharat_courts.districtcourts.parser import InvalidRequestError
+
+    invalid = Response(
+        200, text=json.dumps({"errormsg": "Invalid Request...!Try once again", "app_token": ""})
+    )
+    calls = []
+
+    def _fill_district(request):
+        calls.append(1)
+        return invalid
+
+    with respx.mock:
+        _mock_session_init_with_delimeter("SAMESECRET")
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*fillDistrict").mock(side_effect=_fill_district)
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            with pytest.raises(InvalidRequestError):
+                await client.list_districts("8")
+
+    assert len(calls) == 1, "should not retry when the secret did not rotate"
+
+
+# ------------------------------------------------------------------
+# CNR lookup
+# ------------------------------------------------------------------
+
+
+def test_cnr_form():
+    from bharat_courts.districtcourts import endpoints as dc_endpoints
+
+    form = dc_endpoints.case_status_by_cnr_form(cnr="gjrj060015282018", captcha="abc123")
+    # the district portal names the captcha field differently from HC
+    assert form == {"cino": "GJRJ060015282018", "fcaptcha_code": "abc123"}
+
+
+@pytest.mark.parametrize("bad", ["", "GJRJ06001528201", "GJRJ0600152820188", "GJRJ0600152820!8"])
+async def test_cnr_lookup_rejects_malformed(bad):
+    from bharat_courts import DistrictCourtClient
+
+    client = DistrictCourtClient()
+    with pytest.raises(ValueError, match="16 alphanumeric"):
+        await client.case_status_by_cnr(bad)
+
+
+# ------------------------------------------------------------------
+# Empty / non-JSON responses are retried, never "0 results" (#26)
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_empty_response_is_retried_then_succeeds(fast_config, captcha_solver):
+    """The portal fairly often answers submitPartyName with a plain empty
+    string. That used to sail through as a fabricated empty-success dict and
+    come out as "0 matching cases" (#26) — it must retry instead."""
+    case_html = (FIXTURES_DIR / "districtcourts_case_status.html").read_text()
+
+    with respx.mock:
+        _mock_session_init()
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*set_data").mock(return_value=_ajax_response())
+        submit = respx.post(url__regex=r".*submitPartyName").mock(
+            side_effect=[
+                Response(200, text=""),  # transient portal blip
+                _ajax_response(party_data=case_html),
+            ]
+        )
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            results = await client.case_status_by_party(
+                state_code="26",
+                dist_code="8",
+                court_complex_code="1260008@5,6,7@N",
+                party_name="Bank",
+                year="2023",
+            )
+
+    assert submit.call_count == 2
+    assert len(results) == 3, "the retry's real results must come through"
+
+
+@pytest.mark.asyncio
+async def test_persistent_empty_response_raises_not_zero_results(fast_config, captcha_solver):
+    from bharat_courts.districtcourts.parser import MalformedResponseError
+
+    with respx.mock:
+        _mock_session_init()
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        respx.post(url__regex=r".*set_data").mock(return_value=_ajax_response())
+        respx.post(url__regex=r".*submitPartyName").mock(return_value=Response(200, text=""))
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            with pytest.raises(MalformedResponseError):
+                await client.case_status_by_party(
+                    state_code="26",
+                    dist_code="8",
+                    court_complex_code="1260008@5,6,7@N",
+                    party_name="Bank",
+                    year="2023",
+                )
+
+
+# ------------------------------------------------------------------
+# list_states scrapes the live dropdown (#25)
+# ------------------------------------------------------------------
+
+_STATE_PAGE = """
+<html><body>
+<select name='sess_state_code' id='sess_state_code'>
+<option value='0'>Select state</option>
+<option value='26'  >Delhi</option>
+<option value='1'  >Maharashtra</option>
+</select>
+</body></html>
+"""
+
+
+@pytest.mark.asyncio
+async def test_list_states_scrapes_live_dropdown(fast_config, captcha_solver):
+    with respx.mock:
+        respx.get(url__regex=r".*casestatus/index").mock(
+            return_value=Response(200, text=_STATE_PAGE)
+        )
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            states = await client.list_states()
+
+    assert states == {"26": "Delhi", "1": "Maharashtra"}
+
+
+@pytest.mark.asyncio
+async def test_list_states_falls_back_to_snapshot(fast_config, captcha_solver):
+    """If the page can't be fetched, the bundled snapshot still answers —
+    and it must carry the corrected codes (#25: Delhi is 26, not 7)."""
+    with respx.mock:
+        respx.get(url__regex=r".*casestatus/index").mock(return_value=Response(503, text="down"))
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            states = await client.list_states()
+
+    assert states["26"] == "Delhi"
+    assert states["7"] == "Jharkhand"
+    assert states["1"] == "Maharashtra"
+    assert states["10"] == "Tamil Nadu"
+
+
+# ------------------------------------------------------------------
+# Complex codes are reduced to the bare form the server expects (#26/#28)
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_full_dropdown_complex_value_is_normalised(fast_config, captcha_solver):
+    """list_complexes keys look like "1260008@5,6,7@N". The portal's own JS
+    splits off the @-suffix before submitting; sending it unsplit makes the
+    server answer with an empty body. Passing the dropdown value through
+    must put only the bare code on the wire."""
+    case_html = (FIXTURES_DIR / "districtcourts_case_status.html").read_text()
+
+    with respx.mock:
+        _mock_session_init()
+        respx.post(url__regex=r".*getCaptcha").mock(
+            return_value=_ajax_response(div_captcha="<img>")
+        )
+        set_data = respx.post(url__regex=r".*set_data").mock(return_value=_ajax_response())
+        submit = respx.post(url__regex=r".*submitPartyName").mock(
+            return_value=_ajax_response(party_data=case_html)
+        )
+
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            results = await client.case_status_by_party(
+                state_code="26",
+                dist_code="8",
+                court_complex_code="1260008@5,6,7@N",
+                party_name="Bank",
+                year="2023",
+            )
+
+    assert len(results) == 3
+    submit_body = submit.calls.last.request.content.decode()
+    assert (
+        "court_complex_code=1260008&" in submit_body
+        or submit_body.endswith("court_complex_code=1260008")
+        or "court_complex_code=1260008" in submit_body
+    )
+    assert "%405%2C6%2C7%40N" not in submit_body, "@-suffix must not reach the wire"
+    set_body = set_data.calls.last.request.content.decode()
+    assert "court_complex_code=1260008" in set_body
+    assert "%40" not in set_body.split("court_complex_code=")[1].split("&")[0]

@@ -15,29 +15,42 @@ Flow:
 
 Key difference from HC Services: every AJAX response returns a rotating
 app_token that must be sent with the next request.
+
+Since ~2026-07-22 the portal also gates every AJAX POST on anti-bot request
+headers scraped from ``js/components.js`` — without them even the CAPTCHA-free
+dropdowns return "Invalid Request". Both the secret and the header names
+rotate. See :func:`bharat_courts.districtcourts.endpoints.parse_delimeter` and
+:func:`bharat_courts.districtcourts.endpoints.parse_ajax_header_spec`.
 """
 
 from __future__ import annotations
 
 import logging
 import random
+import re
 
 from bharat_courts.captcha import default_solver
 from bharat_courts.captcha.base import CaptchaSolver
+from bharat_courts.casedetail import parse_case_detail
 from bharat_courts.config import BharatCourtsConfig
 from bharat_courts.config import config as default_config
 from bharat_courts.districtcourts import endpoints
 from bharat_courts.districtcourts.parser import (
     CaptchaError,
+    InvalidRequestError,
+    MalformedResponseError,
     parse_ajax_response,
     parse_case_history,
     parse_case_status_html,
     parse_cause_list_html,
+    parse_complex_value,
     parse_court_orders_html,
     parse_option_tags,
+    parse_state_options,
 )
 from bharat_courts.http import RateLimitedClient
 from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListEntry
+from bharat_courts.models import CaseDetail, CaseInfo, CaseOrder, CauseListEntry
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +81,8 @@ class DistrictCourtClient:
         self._http = http_client or RateLimitedClient(self._config)
         self._owns_http = http_client is None
         self._app_token: str = ""
+        self._delimeter: str = ""
+        self._header_spec: dict[str, str | None] = {}
 
     async def __aenter__(self):
         await self._http.__aenter__()
@@ -81,6 +96,60 @@ class DistrictCourtClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _bare_complex_code(court_complex_code: str) -> str:
+        """Reduce a complex code to the bare form the server expects.
+
+        :meth:`list_complexes` keys are full dropdown values like
+        ``"1260008@5,6,7@N"``, but the portal's own JS splits off everything
+        after the first ``@`` before submitting. Sending the value unsplit
+        makes the server answer with an *empty body* — which used to read as
+        "0 results" (#26) and made whole complexes look unqueryable (#28).
+        Accept either form so dropdown values can be passed straight through.
+        """
+        return parse_complex_value(court_complex_code)[0]
+
+    def _anti_bot_state(self) -> tuple:
+        """Snapshot of everything the anti-bot headers derive from.
+
+        Both the secret *and* the header names rotate, so a re-scrape counts as
+        progress if either changed.
+        """
+        return (self._delimeter, tuple(sorted(self._header_spec.items(), key=lambda kv: kv[0])))
+
+    async def _refresh_anti_bot(self, home_html: str = "") -> str:
+        """Scrape the current anti-bot headers from components.js.
+
+        Picks up both the rotating ``delimeter`` secret and the header names
+        that carry it. The portal rotates the secret roughly hourly (and has
+        renamed the headers at least once), so this is fetched per session and
+        re-fetched whenever a request comes back as :class:`InvalidRequestError`.
+        """
+        url = endpoints.components_js_url(home_html)
+        try:
+            js = await self._http.get_text(url, headers={"Referer": endpoints.BASE_URL + "/"})
+        except Exception as e:  # network blip — keep the old value, let the POST report
+            logger.warning("Could not fetch %s for delimeter: %s", url, e)
+            return self._delimeter
+
+        spec = endpoints.parse_ajax_header_spec(js)
+        if spec:
+            if spec != self._header_spec:
+                logger.debug("anti-bot header names refreshed: %s", sorted(spec))
+            self._header_spec = spec
+        else:
+            logger.warning("No anti-bot headers block found in %s — using fallback names", url)
+
+        delimeter = endpoints.parse_delimeter(js)
+        if not delimeter:
+            logger.warning("No 'delimeter' literal found in %s — portal may have changed", url)
+            return self._delimeter
+
+        if delimeter != self._delimeter:
+            logger.debug("delimeter refreshed: %s...", delimeter[:6])
+        self._delimeter = delimeter
+        return delimeter
+
     async def _init_session(self):
         """Load the main page to establish session cookie, then get initial token."""
         # GET the home page to get SERVICES_SESSID cookie
@@ -89,6 +158,10 @@ class DistrictCourtClient:
             headers={"Referer": endpoints.BASE_URL + "/"},
         )
         logger.debug("Session init: status=%d", resp.status_code)
+
+        # Every AJAX POST below is gated on these headers; fetch them before
+        # the first one, resolving components.js from the page we just loaded.
+        await self._refresh_anti_bot(resp.text)
 
         # Get initial app_token via getCaptcha call
         try:
@@ -104,19 +177,34 @@ class DistrictCourtClient:
         Appends ajax_req=true and app_token to the data, posts to the
         controller/action URL, parses the JSON response, and updates
         the stored app_token from the response.
+
+        Also carries the scraped anti-bot headers. If the portal rejects the
+        request as "Invalid Request" the secret (or the header names) has
+        almost certainly rotated mid-session, so they are re-scraped and the
+        request replayed once before the error is allowed to propagate.
         """
         url = endpoints.ajax_url(controller_action)
-        post_data = dict(data)
-        post_data["ajax_req"] = "true"
-        post_data["app_token"] = self._app_token
 
-        resp = await self._http.post(
-            url,
-            data=post_data,
-            headers={"Referer": endpoints.BASE_URL + "/"},
-        )
+        async def send() -> dict:
+            post_data = dict(data)
+            post_data["ajax_req"] = "true"
+            post_data["app_token"] = self._app_token
 
-        result = parse_ajax_response(resp.text)
+            headers = {"Referer": endpoints.BASE_URL + "/"}
+            headers.update(endpoints.ajax_headers(self._delimeter, self._header_spec))
+
+            resp = await self._http.post(url, data=post_data, headers=headers)
+            return parse_ajax_response(resp.text)
+
+        try:
+            result = await send()
+        except InvalidRequestError:
+            stale = self._anti_bot_state()
+            await self._refresh_anti_bot()
+            if not self._delimeter or self._anti_bot_state() == stale:
+                raise  # not a rotation — the portal is rejecting us for another reason
+            logger.info("Portal rejected request as invalid; anti-bot headers rotated, retrying")
+            result = await send()
 
         # Rotate token
         new_token = result.get("app_token", "")
@@ -186,6 +274,7 @@ class DistrictCourtClient:
         Raises:
             CaptchaError: If all retries fail.
         """
+        last_error: Exception | None = None
         for attempt in range(max_retries):
             if attempt > 0:
                 logger.info("CAPTCHA retry %d/%d — new session", attempt + 1, max_retries)
@@ -201,15 +290,32 @@ class DistrictCourtClient:
 
             # Solve CAPTCHA and submit
             captcha = await self._solve_captcha()
+            if not captcha:
+                # The OCR solver discards unusable decodes (wrong length /
+                # non-alphanumeric). Sending an empty CAPTCHA would only earn
+                # a server-side rejection, so skip straight to a new session.
+                logger.warning("CAPTCHA attempt %d skipped (solver returned empty)", attempt + 1)
+                continue
             form = form_builder(captcha)
 
             try:
                 result = await self._post_ajax(controller_action, form)
                 return result
-            except CaptchaError:
+            except CaptchaError as exc:
+                last_error = exc
                 logger.warning("CAPTCHA attempt %d failed", attempt + 1)
                 continue
+            except MalformedResponseError as exc:
+                # Empty/non-JSON body — a transient portal failure, not "0
+                # results" (#26). A fresh session usually clears it.
+                last_error = exc
+                logger.warning(
+                    "Attempt %d got a malformed response, retrying: %s", attempt + 1, exc
+                )
+                continue
 
+        if isinstance(last_error, MalformedResponseError):
+            raise last_error
         raise CaptchaError(f"CAPTCHA failed after {max_retries} attempts")
 
     # ------------------------------------------------------------------
@@ -219,10 +325,27 @@ class DistrictCourtClient:
     async def list_states(self) -> dict[str, str]:
         """Get available states/UTs.
 
+        Scraped live from the portal's ``sess_state_code`` dropdown — the
+        codes are portal-internal and have drifted before (13 of 36 entries
+        went stale between releases, silently mapping e.g. Delhi to
+        Jharkhand's districts, #25). Falls back to the bundled
+        :data:`~bharat_courts.districtcourts.endpoints.DISTRICT_STATES`
+        snapshot only if the page can't be fetched or parsed.
+
         Returns:
             Dict mapping state code to state name.
         """
-        # States are static, from the portal dropdown
+        try:
+            html = await self._http.get_text(
+                endpoints.ajax_url("casestatus/index"),
+                headers={"Referer": endpoints.BASE_URL + "/"},
+            )
+            states = parse_state_options(html)
+        except Exception as e:
+            logger.warning("Could not scrape live state list, using bundled snapshot: %s", e)
+            states = {}
+        if states:
+            return states
         return {v: k for k, v in endpoints.DISTRICT_STATES.items()}
 
     async def list_districts(self, state_code: str) -> dict[str, str]:
@@ -281,6 +404,7 @@ class DistrictCourtClient:
         Returns:
             Dict mapping establishment code to name.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
         await self._init_session()
         form = endpoints.fill_establishment_form(
             state_code=state_code,
@@ -307,6 +431,7 @@ class DistrictCourtClient:
         directly to :meth:`cause_list`, which will look up the matching
         name automatically.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
         await self._init_session()
         form = endpoints.fill_cause_list_form(
             state_code=state_code,
@@ -340,6 +465,7 @@ class DistrictCourtClient:
             string back as ``case_type`` to :meth:`case_status` /
             :meth:`court_orders`; do not strip the suffix.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
         await self._init_session()
         await self._setup_court(
             state_code=state_code,
@@ -361,6 +487,55 @@ class DistrictCourtClient:
     # ------------------------------------------------------------------
     # Case status search
     # ------------------------------------------------------------------
+
+    async def case_status_by_cnr(self, cnr: str) -> CaseDetail:
+        """Look up a case by its CNR number.
+
+        Needs no state/district/complex codes: a CNR identifies the
+        establishment on its own, so this skips the ``set_data`` court setup
+        that the other lookups require. That also means it cannot reuse
+        :meth:`_post_with_captcha_retry`, which exists to re-establish that
+        selection on every retry — the retry loop here is the same shape
+        minus the court setup.
+
+        Args:
+            cnr: 16-character CNR, e.g. "GJRJ060015282018". Hyphens and
+                spaces are stripped.
+
+        Returns:
+            A CaseDetail with the full case page: stage, judge, parties with
+            advocates, acts, hearing history and interim orders.
+
+        Raises:
+            ValueError: If the CNR is not 16 alphanumeric characters.
+            CaptchaError: If every CAPTCHA attempt failed.
+        """
+        cleaned = re.sub(r"[\s-]", "", cnr).upper()
+        if len(cleaned) != 16 or not cleaned.isalnum():
+            raise ValueError(f"CNR must be 16 alphanumeric characters, got {cnr!r}")
+
+        last_error: Exception | None = None
+        for attempt in range(5):
+            if attempt > 0:
+                logger.info("CAPTCHA retry %d/5 — new session", attempt + 1)
+            await self._init_session()
+            captcha = await self._solve_captcha()
+            if not captcha:
+                logger.warning("CAPTCHA attempt %d skipped (solver returned empty)", attempt + 1)
+                continue
+            form = endpoints.case_status_by_cnr_form(cnr=cleaned, captcha=captcha)
+            try:
+                result = await self._post_ajax("cnr_status/searchByCNR", form)
+            except (CaptchaError, MalformedResponseError) as exc:
+                last_error = exc
+                logger.warning("CAPTCHA attempt %d failed: %s", attempt + 1, exc)
+                continue
+            html = result.get("casetype_list") or result.get("historytable") or ""
+            if html:
+                return parse_case_detail(html, cnr=cleaned, base_url=endpoints.BASE_URL)
+            last_error = CaptchaError("No case data returned")
+
+        raise last_error or CaptchaError("CNR lookup failed")
 
     async def case_status(
         self,
@@ -387,6 +562,7 @@ class DistrictCourtClient:
         Returns:
             List of matching CaseInfo objects.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:
             return endpoints.case_status_by_number_form(
@@ -436,6 +612,7 @@ class DistrictCourtClient:
         Returns:
             List of matching CaseInfo objects.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:
             return endpoints.case_status_by_party_form(
@@ -567,6 +744,7 @@ class DistrictCourtClient:
         Returns:
             List of CaseOrder objects.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:
             return endpoints.court_orders_by_number_form(
@@ -628,6 +806,7 @@ class DistrictCourtClient:
         Returns:
             List of CauseListEntry objects.
         """
+        court_complex_code = self._bare_complex_code(court_complex_code)
         if not court_name:
             mapping = await self.list_cause_list_courts(
                 state_code, dist_code, court_complex_code, est_code

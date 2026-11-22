@@ -74,6 +74,49 @@ async def test_retry_on_error(fast_config):
 
 
 @pytest.mark.asyncio
+async def test_retry_on_remote_protocol_error(fast_config):
+    """Server disconnects (RemoteProtocolError) are transient and must retry.
+
+    The eCourts portals drop connections mid-response under load; that raises
+    httpx.RemoteProtocolError, which is neither ConnectError nor ReadTimeout.
+    It must still be retried, not propagated on the first blip.
+    """
+    import httpx
+
+    with respx.mock:
+        route = respx.post("https://example.com/party")
+        route.side_effect = [
+            httpx.RemoteProtocolError("Server disconnected without sending a response."),
+            Response(200, text="recovered"),
+        ]
+
+        async with RateLimitedClient(fast_config) as client:
+            resp = await client.post("https://example.com/party", data={"q": "x"})
+            assert resp.text == "recovered"
+        assert route.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_on_connect_and_read_timeout(fast_config):
+    """ConnectError and ReadTimeout remain covered by the broadened catch."""
+    import httpx
+
+    for exc in (
+        httpx.ConnectError("conn refused"),
+        httpx.ReadTimeout("read timed out"),
+        httpx.PoolTimeout("pool timed out"),
+    ):
+        with respx.mock:
+            route = respx.get("https://example.com/flaky")
+            route.side_effect = [exc, Response(200, text="ok")]
+
+            async with RateLimitedClient(fast_config) as client:
+                resp = await client.get("https://example.com/flaky")
+                assert resp.text == "ok"
+            assert route.call_count == 2
+
+
+@pytest.mark.asyncio
 async def test_max_retries_exceeded(fast_config):
     with respx.mock:
         respx.get("https://example.com/down").mock(return_value=Response(500))
@@ -134,3 +177,24 @@ async def test_context_manager(fast_config):
     async with client:
         assert client._client is not None
     assert client._client is None
+
+
+def test_proxy_setting_is_applied_to_httpx(monkeypatch):
+    """``BHARAT_COURTS_PROXY`` routes the portal clients through a proxy."""
+    # Env proxies would otherwise leak into the "no proxy" half of the check.
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+
+    direct = RateLimitedClient(BharatCourtsConfig(proxy=None))._ensure_client()
+    assert direct._mounts == {}
+
+    proxied = RateLimitedClient(BharatCourtsConfig(proxy="http://user:pw@127.0.0.1:3128"))
+    client = proxied._ensure_client()
+    # httpx expresses a proxy as a transport mounted on the all:// pattern.
+    assert client._mounts, "proxy setting did not reach httpx"
+    assert all(t is not None for t in client._mounts.values())
+
+
+def test_proxy_setting_reads_env(monkeypatch):
+    monkeypatch.setenv("BHARAT_COURTS_PROXY", "http://10.0.0.1:8080")
+    assert BharatCourtsConfig().proxy == "http://10.0.0.1:8080"

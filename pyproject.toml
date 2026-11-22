@@ -1,6 +1,6 @@
 [project]
 name = "bharat-courts"
-version = "0.3.0"
+version = "0.5.0"
 description = "Async Python client for Indian court data — eCourts, HC Services, Supreme Court"
 license = "MIT"
 authors = [{name = "bharat-courts Contributors"}]
@@ -31,7 +31,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "respx>=0.22",
-    "ruff>=0.8",
+    "ruff>=0.16",
 ]
 all = ["bharat-courts[ocr,onnx,cli,archive,dev]"]
 
