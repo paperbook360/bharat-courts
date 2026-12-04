@@ -36,6 +36,10 @@ class CaptchaError(Exception):
     """Raised when the server rejects the CAPTCHA."""
 
 
+class CaseNotFoundError(Exception):
+    """The court explicitly reported that this CNR has no record."""
+
+
 class ServerError(Exception):
     """Raised on a server-side error response."""
 
@@ -101,6 +105,8 @@ def _clean_text(text: str | None) -> str:
 
 def _server_error(errormsg: str) -> Exception:
     """Build the most specific error class for a portal ``errormsg``."""
+    if re.fullmatch(r"\s*(?:no\s+records?\s+found|record\s+not\s+found)\s*[.!]?\s*", errormsg, re.I):
+        return CaseNotFoundError(errormsg)
     if _INVALID_CAPTCHA_RE.search(errormsg):
         return CaptchaError(errormsg)
     if _INVALID_REQUEST_RE.search(errormsg):

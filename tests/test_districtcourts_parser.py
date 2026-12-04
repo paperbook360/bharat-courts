@@ -12,6 +12,7 @@ from bharat_courts.districtcourts.endpoints import (
     parse_delimeter,
 )
 from bharat_courts.districtcourts.parser import (
+    CaseNotFoundError,
     CaptchaError,
     InvalidRequestError,
     MalformedResponseError,
@@ -28,6 +29,13 @@ from bharat_courts.districtcourts.parser import (
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+def test_explicit_no_record_error_is_distinct_from_transient_empty_response():
+    with pytest.raises(CaseNotFoundError):
+        parse_ajax_response('{"status": 0, "errormsg": "No records found"}')
+    with pytest.raises(MalformedResponseError):
+        parse_ajax_response("")
 
 
 def _read_fixture(name: str) -> str:

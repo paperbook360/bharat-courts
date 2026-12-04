@@ -11,6 +11,7 @@ from httpx import Response
 from bharat_courts.captcha.base import CaptchaSolver
 from bharat_courts.config import BharatCourtsConfig
 from bharat_courts.districtcourts.client import DistrictCourtClient
+from bharat_courts.districtcourts.parser import CaseNotFoundError, CaptchaError
 from bharat_courts.districtcourts.endpoints import BASE_URL, CAPTCHA_IMAGE_URL
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -19,6 +20,28 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 class AutoCaptchaSolver(CaptchaSolver):
     async def solve(self, image_bytes: bytes) -> str:
         return "test123"
+
+
+@pytest.mark.asyncio
+async def test_cnr_explicit_no_record_stops_without_captcha_retry(fast_config, captcha_solver):
+    client = DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver)
+    client._init_session = AsyncMock()
+    client._solve_captcha = AsyncMock(return_value="test123")
+    client._post_ajax = AsyncMock(return_value={"casetype_list": "<div>No records found</div>"})
+    with pytest.raises(CaseNotFoundError, match="No court record found"):
+        await client.case_status_by_cnr("DLSE010000402026")
+    assert client._post_ajax.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_cnr_empty_response_remains_retryable(fast_config, captcha_solver):
+    client = DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver)
+    client._init_session = AsyncMock()
+    client._solve_captcha = AsyncMock(return_value="test123")
+    client._post_ajax = AsyncMock(return_value={})
+    with pytest.raises(CaptchaError, match="No case data returned"):
+        await client.case_status_by_cnr("DLSE010000402026")
+    assert client._post_ajax.await_count == 5
 
 
 @pytest.fixture

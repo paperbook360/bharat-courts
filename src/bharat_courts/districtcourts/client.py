@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+from bs4 import BeautifulSoup
 
 from bharat_courts.captcha import default_solver
 from bharat_courts.captcha.base import CaptchaSolver
@@ -36,6 +37,7 @@ from bharat_courts.config import BharatCourtsConfig
 from bharat_courts.config import config as default_config
 from bharat_courts.districtcourts import endpoints
 from bharat_courts.districtcourts.parser import (
+    CaseNotFoundError,
     CaptchaError,
     InvalidRequestError,
     MalformedResponseError,
@@ -532,6 +534,9 @@ class DistrictCourtClient:
                 continue
             html = result.get("casetype_list") or result.get("historytable") or ""
             if html:
+                visible = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+                if re.fullmatch(r"(?:no\s+records?\s+found|record\s+not\s+found)\s*[.!]?", visible, re.I):
+                    raise CaseNotFoundError(f"No court record found for CNR {cleaned}")
                 return parse_case_detail(html, cnr=cleaned, base_url=endpoints.BASE_URL)
             last_error = CaptchaError("No case data returned")
 
