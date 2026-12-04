@@ -135,6 +135,25 @@ def test_district_case_detail_core(districtcourts_case_detail_html):
     assert d.coram == ""
 
 
+def test_district_disposal_and_fir_details(districtcourts_case_detail_html):
+    html = districtcourts_case_detail_html.replace(
+        '<tr><th scope="row">Court Number and Judge</th>',
+        '<tr><th scope="row">Nature of Disposal</th><td>Contested--ALLOWED</td></tr>'
+        '<tr><th scope="row">Court Number and Judge</th>',
+    ).replace(
+        '<h3>Case History</h3>',
+        '<h3>FIR Details</h3><table><tr><th>Field</th><th>Details</th></tr>'
+        '<tr><th>Police Station</th><td>Jaitpur</td></tr>'
+        '<tr><th>FIR Number</th><td>0664</td></tr>'
+        '<tr><th>Year</th><td>2025</td></tr></table><h3>Case History</h3>',
+    )
+    detail = parse_case_detail(html, cnr="GJRJ060015282018")
+    assert detail.disposal_nature == "Contested--ALLOWED"
+    assert detail.fir_details == {
+        "police station": "Jaitpur", "fir number": "0664", "year": "2025",
+    }
+
+
 def test_district_cnr_strips_trailing_note(districtcourts_case_detail_html):
     """The page appends "(Note the CNR number...)" to the value."""
     d = parse_case_detail(districtcourts_case_detail_html)

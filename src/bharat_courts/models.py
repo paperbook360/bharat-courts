@@ -344,6 +344,7 @@ class CaseDetail(_Serializable):
     decision_date: date | None = None
     case_stage: str = ""
     status: str = ""
+    disposal_nature: str = ""
 
     coram: str = ""
     bench_type: str = ""
@@ -355,6 +356,7 @@ class CaseDetail(_Serializable):
     petitioners: list[PartyEntry] = field(default_factory=list)
     respondents: list[PartyEntry] = field(default_factory=list)
     acts: list[ActEntry] = field(default_factory=list)
+    fir_details: dict[str, str] = field(default_factory=dict)
     history: list[HearingEntry] = field(default_factory=list)
     orders: list[CaseOrder] = field(default_factory=list)
 

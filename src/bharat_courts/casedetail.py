@@ -281,6 +281,9 @@ def parse_case_detail(html: str, *, cnr: str = "", base_url: str = "") -> CaseDe
 
     details = _labelled_values(soup.find("table", class_=re.compile(r"case_details_table", re.I)))
     status = _labelled_values(_table_after_heading(soup, "Case Status"))
+    fir = _labelled_values(_table_after_heading(soup, "FIR Details"))
+    fir = {key: value for key, value in fir.items()
+           if key != "field" and value.strip().lower() not in _NULLISH}
 
     def pick(src: dict[str, str], *keys: str) -> str:
         for k in keys:
@@ -311,6 +314,7 @@ def parse_case_detail(html: str, *, cnr: str = "", base_url: str = "") -> CaseDe
         ),
         case_stage=pick(status, "case stage"),
         status=pick(status, "case status", "status"),
+        disposal_nature=pick(status, "nature of disposal"),
         coram=pick(status, "coram"),
         bench_type=pick(status, "bench type"),
         court_number_and_judge=pick(status, "court number and judge"),
@@ -319,6 +323,7 @@ def parse_case_detail(html: str, *, cnr: str = "", base_url: str = "") -> CaseDe
         petitioners=_parties(soup, "Petitioner_Advocate_table"),
         respondents=_parties(soup, "Respondent_Advocate_table"),
         acts=_acts(soup),
+        fir_details=fir,
         history=_history(soup),
         orders=_orders(soup, base_url),
     )
