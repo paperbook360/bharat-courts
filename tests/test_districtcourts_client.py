@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 import respx
@@ -662,6 +663,26 @@ async def test_cnr_lookup_rejects_malformed(bad):
     client = DistrictCourtClient()
     with pytest.raises(ValueError, match="16 alphanumeric"):
         await client.case_status_by_cnr(bad)
+
+
+@pytest.mark.asyncio
+async def test_session_order_pdf_resolves_official_report_and_rejects_other_hosts(fast_config, captcha_solver):
+    request = ("normal", "case", "court", "filename", "")
+    with respx.mock:
+        report = respx.get(f"{BASE_URL}/reports/order.pdf").mock(
+            return_value=Response(200, content=b"%PDF-1.7\norder")
+        )
+        async with DistrictCourtClient(config=fast_config, captcha_solver=captcha_solver) as client:
+            client._post_ajax = AsyncMock(return_value={"order": "reports/order.pdf"})
+            assert await client.download_session_order_pdf(request) == b"%PDF-1.7\norder"
+            client._post_ajax.assert_awaited_with("home/display_pdf", {
+                "normal_v": "normal", "case_val": "case", "court_code": "court",
+                "filename": "filename", "appFlag": "",
+            })
+            client._post_ajax.return_value = {"order": "https://other.example/order.pdf"}
+            with pytest.raises(RuntimeError, match="unsupported PDF link"):
+                await client.download_session_order_pdf(request)
+    assert report.call_count == 1
 
 
 # ------------------------------------------------------------------

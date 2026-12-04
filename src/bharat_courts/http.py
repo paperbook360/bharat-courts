@@ -80,6 +80,28 @@ class RateLimitedClient:
         """GET with rate limiting and retry."""
         return await self._request("GET", url, **kwargs)
 
+    async def get_bounded_bytes(self, url: str, limit: int, **kwargs) -> bytes:
+        """Read one response through this client's cookies without buffering beyond limit."""
+        client = self._ensure_client()
+        loop = asyncio.get_event_loop()
+        gap = loop.time() - self._last_request_at
+        if self._last_request_at and gap < self._config.request_delay:
+            await asyncio.sleep(self._config.request_delay - gap)
+        self._last_request_at = loop.time()
+        async with client.stream("GET", url, follow_redirects=False, **kwargs) as response:
+            response.raise_for_status()
+            declared = response.headers.get("content-length")
+            if declared and declared.isdecimal() and int(declared) > limit:
+                raise ValueError("Court PDF exceeds the download limit")
+            chunks = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > limit:
+                    raise ValueError("Court PDF exceeds the download limit")
+                chunks.append(chunk)
+            return b"".join(chunks)
+
     async def post(self, url: str, **kwargs) -> httpx.Response:
         """POST with rate limiting and retry."""
         return await self._request("POST", url, **kwargs)

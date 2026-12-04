@@ -18,6 +18,7 @@ from datetime import date, datetime
 
 from bs4 import BeautifulSoup, Tag
 
+from bharat_courts.casedetail import parse_display_pdf_request
 from bharat_courts.cis_history import parse_cis_case_history
 from bharat_courts.models import CaseHistory, CaseInfo, CaseOrder, CauseListEntry
 
@@ -415,11 +416,14 @@ def parse_court_orders_html(html: str, base_url: str = "") -> list[CaseOrder]:
         judge = _clean_text(cols[3].get_text())
 
         pdf_url = ""
+        pdf_request = None
         if len(cols) > 4:
             link = cols[4].find("a")
             if link and link.get("href"):
                 href = link["href"].strip()
-                if href.startswith("http"):
+                if href == "#":
+                    pdf_request = parse_display_pdf_request(link.get("onclick", ""))
+                elif href.startswith("http"):
                     pdf_url = href
                 elif href.startswith("/"):
                     pdf_url = base_url + href if base_url else href
@@ -432,6 +436,7 @@ def parse_court_orders_html(html: str, base_url: str = "") -> list[CaseOrder]:
                 order_type=order_type,
                 judge=judge,
                 pdf_url=pdf_url,
+                pdf_request=pdf_request,
             )
         )
 

@@ -117,6 +117,7 @@ class CaseOrder(_Serializable):
     order_type: str  # "Judgment" | "Order" | "Interim Order"
     judge: str = ""
     pdf_url: str = ""
+    pdf_request: tuple[str, str, str, str, str] | None = None
     pdf_bytes: bytes | None = None
     order_text: str = ""
     neutral_citation: str = ""

@@ -331,6 +331,16 @@ def test_parse_court_orders_html_empty():
     assert result == []
 
 
+def test_parse_court_orders_html_session_pdf_action():
+    html = """<table><tr><th>Sr</th><th>Date</th><th>Type</th><th>Judge</th><th>PDF</th></tr>
+    <tr><td>1</td><td>15-03-2024</td><td>Order</td><td>Judge</td>
+    <td><a href="#" onclick="displayPdf('normal','case','court','file','')">View</a></td></tr></table>"""
+    orders = parse_court_orders_html(html)
+    assert len(orders) == 1
+    assert orders[0].pdf_url == ""
+    assert orders[0].pdf_request == ("normal", "case", "court", "file", "")
+
+
 # ------------------------------------------------------------------
 # Cause list HTML parsing
 # ------------------------------------------------------------------
@@ -435,6 +445,10 @@ def test_parse_district_case_history_live_fixture():
     assert history.events[1].business_date == date(2023, 6, 22)
     assert history.events[1].next_date == date(2023, 6, 28)
     assert history.events[1].purpose == "JUDGEMENT"
+    assert len(history.orders) == 1
+    assert history.orders[0].pdf_url == ""
+    assert history.orders[0].pdf_request is not None
+    assert len(history.orders[0].pdf_request) == 5
 # Anti-bot "delimeter" scraping (portal change ~2026-07-22)
 # ------------------------------------------------------------------
 

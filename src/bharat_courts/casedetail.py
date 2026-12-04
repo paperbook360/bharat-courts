@@ -48,6 +48,19 @@ _PARTY_SPLIT_RE = re.compile(r"(?<![\d(])\d{1,3}\)\s*")
 _ADVOCATE_RE = re.compile(r"^advocate\s*[-:]?\s*", re.I)
 
 _NULLISH = {"", "-", "--", "none", "null", "na", "n/a"}
+_DISPLAY_PDF_RE = re.compile(
+    r"^\s*displayPdf\s*\(\s*['\"]([A-Za-z0-9%+/=_-]{1,512})['\"]\s*,\s*"
+    r"['\"]([A-Za-z0-9%+/=_-]{1,512})['\"]\s*,\s*"
+    r"['\"]([A-Za-z0-9%+/=_-]{1,512})['\"]\s*,\s*"
+    r"['\"]([A-Za-z0-9%+/=_-]{1,512})['\"]\s*,\s*"
+    r"['\"]([A-Za-z0-9%+/=_-]{0,64})['\"]\s*\)\s*;?\s*$"
+)
+
+
+def parse_display_pdf_request(onclick: str) -> tuple[str, str, str, str, str] | None:
+    """Read the five opaque arguments of an eCourts session PDF action."""
+    match = _DISPLAY_PDF_RE.fullmatch(onclick)
+    return match.groups() if match else None
 
 
 def _text(node: Tag | None) -> str:
@@ -230,6 +243,11 @@ def _orders(soup: BeautifulSoup, base_url: str = "") -> list[CaseOrder]:
             continue
         link = row.find("a", href=True)
         href = link["href"] if link else ""
+        pdf_request = None
+        if link and href == "#":
+            pdf_request = parse_display_pdf_request(link.get("onclick", ""))
+            if pdf_request:
+                href = ""
         if href and base_url and href.startswith(("cases/", "/")):
             href = base_url.rstrip("/") + "/" + href.lstrip("/")
         out.append(
@@ -238,6 +256,7 @@ def _orders(soup: BeautifulSoup, base_url: str = "") -> list[CaseOrder]:
                 order_type=order_on or "Order",
                 judge=judge,
                 pdf_url=href,
+                pdf_request=pdf_request,
             )
         )
     return out

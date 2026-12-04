@@ -537,6 +537,33 @@ class DistrictCourtClient:
 
         raise last_error or CaptchaError("CNR lookup failed")
 
+    async def download_session_order_pdf(self, pdf_request: tuple[str, str, str, str, str] | list[str]) -> bytes:
+        """Resolve a CNR order's displayPdf action in the current court session."""
+        from urllib.parse import urljoin, urlparse
+
+        if (not isinstance(pdf_request, (tuple, list)) or len(pdf_request) != 5
+                or any(not isinstance(value, str) or len(value) > 512
+                for value in pdf_request)):
+            raise ValueError("Invalid district court PDF reference")
+        result = await self._post_ajax("home/display_pdf", dict(zip(
+            ("normal_v", "case_val", "court_code", "filename", "appFlag"), pdf_request,
+        )))
+        path = result.get("order")
+        if not isinstance(path, str) or not path or len(path) > 4096:
+            raise RuntimeError("The court did not return a PDF link")
+        url = urljoin(endpoints.BASE_URL + "/", path)
+        parsed = urlparse(url)
+        if (parsed.scheme != "https" or parsed.hostname != "services.ecourts.gov.in"
+                or not parsed.path.startswith("/ecourtindia_v6/reports/")
+                or parsed.username or parsed.password or parsed.port or parsed.fragment):
+            raise RuntimeError("The court returned an unsupported PDF link")
+        pdf = await self._http.get_bounded_bytes(
+            url, 25 * 1024 * 1024, headers={"Referer": endpoints.BASE_URL + "/"},
+        )
+        if not pdf.startswith(b"%PDF-"):
+            raise RuntimeError("The court link did not return a PDF")
+        return pdf
+
     async def case_status(
         self,
         *,
